@@ -1,0 +1,2 @@
+b5f699889bc09910ac99eb80eb03bb91e65bded45a5be4f54e2dbc2f212129af  VoxelCraft.1.1.0.exe
+c13b42ad57e6f616687b1c5a98e0fccd3f7fdf8d14f3e50c4ae2daa8e2aa3913  VoxelCraft.Setup.1.1.0.exe
