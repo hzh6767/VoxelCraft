@@ -1,7 +1,8 @@
 // VoxelCraft — Electron shell。
 // 只负责开窗口、加载本地渲染进程、把安全策略收紧到游戏真正需要的最小面。
 // 所有游戏逻辑都在 src/ 里，外壳不碰。
-const { app, BrowserWindow, Menu } = require('electron');
+const { app, BrowserWindow, Menu, dialog } = require('electron');
+const { protectClose } = require('./close-window');
 const path = require('path');
 
 // 游戏不需要任何硬件加速之外的特权；关掉 Node 注入，页面只能拿到纯 Web API。
@@ -21,13 +22,14 @@ function createWindow() {
       sandbox: true,
       // 页面用 file:// 加载本地 three.js，不需要远程内容
       webSecurity: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   });
 
   // 去掉菜单栏：游戏窗口不该有 File/Edit/View
   Menu.setApplicationMenu(null);
 
+  protectClose(win, dialog);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 
   // 先隐藏再显示，避免白屏闪一下
@@ -39,7 +41,7 @@ function createWindow() {
   // F11 全屏 / Esc 退出全屏由页面自己管，这里只兜底 F11
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') {
-      win.setFullScreen(!win.isFullScreen());
+      if (!input.isAutoRepeat) win.setFullScreen(!win.isFullScreen());
       event.preventDefault();
     }
   });

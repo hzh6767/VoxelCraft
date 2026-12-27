@@ -99,3 +99,52 @@ test('old localStorage players load and invalid coordinates are ignored', async 
   cache.set('voxelcraft:player', '{"pos":[0,null,0]}');
   assert.equal(await createSave(local).loadPlayer(), null);
 });
+
+test('exports and reads respect player write order', async () => {
+  const save = createSave();
+  await save.savePlayer(player);
+  const first = save.exportWorld();
+  const read = save.loadPlayer();
+  const change = save.savePlayer({ ...player, selected: 2 });
+  const last = save.exportWorld();
+  await change;
+  assert.equal((await first).player.selected, player.selected);
+  assert.equal((await read).selected, player.selected);
+  assert.equal((await last).player.selected, 2);
+});
+
+test('a player write following a pending import belongs to the newly loaded world', async () => {
+  const save = createSave();
+  await save.ready;
+  const importing = save.importWorld({ chunks: { '1,2': [[0, 1, 2, 3]] }, player });
+  const moving = save.savePlayer({ ...player, selected: 4 });
+  await Promise.all([importing, moving]);
+  assert.equal((await save.loadPlayer()).selected, 4);
+  assert.deepEqual(await save.loadEdits(1, 2), [[0, 1, 2, 3]]);
+});
+
+test('burst edits share a batch, respect intervening snapshot reads and keep air edits', async () => {
+  const save = createSave();
+  await save.ready;
+  const a = save.saveBlockEdit(0, 0, 4, 80, 5, 13);
+  const b = save.saveBlockEdit(0, 0, 4, 80, 5, 15);
+  assert.equal(a, b);
+  const first = save.exportWorld();
+  const c = save.saveBlockEdit(0, 0, 4, 80, 5, 0);
+  assert.notEqual(b, c);
+  await c;
+  assert.deepEqual((await first).chunks['0,0'], [[4, 80, 5, 15]]);
+  assert.deepEqual(await save.loadEdits(0, 0), [[4, 80, 5, 0]]);
+  assert.equal(await save.flush(), false);
+});
+
+test('loading an edit between two writes makes a read boundary', async () => {
+  const save = createSave();
+  await save.ready;
+  const first = save.saveBlockEdit(-1, -1, 15, 127, 15, 38);
+  const check = save.loadEdits(-1, -1);
+  await save.saveBlockEdit(-1, -1, 15, 127, 15, 36);
+  await first;
+  assert.deepEqual(await check, [[15, 127, 15, 38]]);
+  assert.deepEqual(await save.loadEdits(-1, -1), [[15, 127, 15, 36]]);
+});

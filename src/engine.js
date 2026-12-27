@@ -670,7 +670,7 @@
       mining = false;
       placing = false;
       menu.paused();
-      if (worldReady) saveNow();
+      if (worldReady && !menu.busy()) saveNow();
     }
   });
 
@@ -1189,6 +1189,16 @@
     });
   }
 
+  async function prepareClose() {
+    // 导入过程中不要把旧世界的玩家状态写入新存档。
+    if (locked) {
+      locked = false;
+      if (document.pointerLockElement) document.exitPointerLock();
+    }
+    if (worldReady && !menu.busy()) await saveNow();
+    return SAVE.flush();
+  }
+
   async function restoreWorld(snapshot) {
     worldReady = false;
     for (const c of world.chunks.values()) disposeChunk(c);
@@ -1242,7 +1252,7 @@
     tick();
   }
 
-  global.VoxelEngine = { scene, camera, renderer, world, player, inventory, atlas, saveNow };
+  global.VoxelEngine = { scene, camera, renderer, world, player, inventory, atlas, saveNow, prepareClose };
   global.VoxelEngine.ready = boot().catch(err => {
     console.error('[engine] 启动失败', err);
     loadingText.textContent = '启动失败，请检查游戏文件和存储空间';

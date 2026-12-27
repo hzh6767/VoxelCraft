@@ -5,17 +5,45 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
-      # The test harnesses are plain Node scripts; electron is only needed to
-      # actually run the game, so the suite runs without installing anything.
-      - name: Run test harnesses
+      - name: Check game logic, save ordering and the close guard
         run: npm test
+
+      - name: Build Windows x64 packages
+        if: runner.os == 'Windows'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run dist -- --publish never
+
+      - name: Test installation, launch, save recovery and removal
+        if: runner.os == 'Windows'
+        run: ./test/windows.ps1
+
+      - name: Retain the tested executables for manual release
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxelCraft-Windows-x64
+          path: dist/*.exe
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error

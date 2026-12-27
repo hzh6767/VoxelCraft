@@ -177,6 +177,7 @@
 
     return {
       picking, openPicker,
+      busy: () => busy,
       canPlay: () => !busy && !staged && !picking(),
       ready() {
         go.textContent = '开始游戏';

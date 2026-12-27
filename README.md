@@ -8,12 +8,12 @@
 
 ## 直接运行
 
-从 [最新版本](../../releases/latest) 下载 Windows x64 便携版 `VoxelCraft.1.1.0.exe` 或安装版 `VoxelCraft.Setup.1.1.0.exe`。便携版双击即可运行，无需安装 Node。发布页附有 SHA-256 校验文件。
+从 [最新版本](https://github.com/hzh6767/VoxelCraft/releases/latest) 的下载表格选择 Windows x64 便携版或安装版。文件名中带 `Setup` 的是安装版。便携版双击即可运行，无需安装 Node.js。发布页附有 SHA-256 校验文件。
 
 ## 从源码运行
 
 ```bash
-npm install
+npm ci
 npm start
 ```
 
@@ -23,7 +23,13 @@ npm start
 npm run dist
 ```
 
-产物在 `dist/`：便携版 `VoxelCraft <version>.exe` 和安装版 `VoxelCraft Setup <version>.exe`。
+建议在 Windows 上使用 Node.js 24 和 `npm ci` 安装依赖。构建后，`dist/` 里会生成便携版 `VoxelCraft <version>.exe` 和安装版 `VoxelCraft Setup <version>.exe`。
+
+## 保存与恢复
+
+连续修改同一个方块时保留最后一次操作，包括挖空。尚未提交的改动会在本地暂存，重新打开游戏时按当前世界标识恢复。正常退出会等待写入完成。如果无法确认已保存，选择“返回游戏”，再从暂停菜单导出世界。
+
+运行 `npm test` 检查合成、光照、存档顺序及退出保护。Windows CI 在临时用户目录安装游戏，启动后连续写入 250 个方块，关闭并重启，核对内容后卸载。
 
 ---
 
