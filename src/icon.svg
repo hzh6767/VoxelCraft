@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>VoxelCraft</title>
+  <path d="M64 1 122 33V95L64 127 6 95V33Z" fill="#0c2233"/>
+  <path d="M64 7 116 36 64 65 12 36Z" fill="#abf5a3"/>
+  <path d="M64 65 12 36V92L64 121Z" fill="#318477"/>
+  <path d="M64 65 116 36V92L64 121Z" fill="#205063"/>
+  <path d="M12 36 64 65V76L48 67V77L33 69V59L12 47Z" fill="#65ce8f"/>
+  <path d="M116 36 64 65V76L80 67V77L95 69V59L116 47Z" fill="#43aa81"/>
+  <path d="M12 68 28 77V88L12 79ZM38 92 53 100V111L38 103Z" fill="#48a487"/>
+  <path d="M80 88 96 79V91L80 100ZM102 62 116 54V66L102 74Z" fill="#2a6973"/>
+  <path d="M36 34 47 28 64 41 81 28 92 34 64 54Z" fill="#1b5360"/>
+  <path d="M64 13 74 19 64 25 54 19Z" fill="#e9ffe1"/>
+</svg>

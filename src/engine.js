@@ -12,6 +12,7 @@
    * 0. 常量
    * ============================================================ */
   const CHUNK_X = 16, CHUNK_Z = 16, CHUNK_Y = 128, SEA_LEVEL = 56;
+  let needsRender = true;
   const RENDER_DIST = 8;                 // 区块
   const REMESH_BUDGET_STARTUP = 12;      // 开场赶进度
   const REMESH_BUDGET_STEADY = 2;        // 稳态每帧重建上限
@@ -360,28 +361,29 @@
         }
       }
 
-      // 从磁盘读回上次会话的改动。
-      // 之前 saveBlockEdit 是只写不读：改动进了 IndexedDB 却从没被加载回来，
-      // 重启后世界重新生成、玩家的建筑全丢，而出生点又按存档恢复，
-      // 结果可能卡在原本是建筑的地方。
+      // 磁盘读取可能晚于玩家修改，或晚于切换世界。只合并仍属于这个区块的旧记录。
       if (typeof SAVE.loadEdits === 'function') {
-        try {
-          Promise.resolve(SAVE.loadEdits(cx, cz)).then(edits => {
-            if (!edits || !edits.length) return;
-            let stored = this.overrides.get(k);
-            if (!stored) { stored = new Map(); this.overrides.set(k, stored); }
-            for (const t of edits) {
-              const tlx = t[0], ty = t[1], tlz = t[2], tid = t[3];
-              stored.set(tlx + ',' + ty + ',' + tlz, tid);
-              c.set(tlx, ty, tlz, tid);
-            }
-            // 改动可能影响光照和网格，重算后重建
-            if (typeof LIGHT.computeChunkLight === 'function') {
-              try { LIGHT.computeChunkLight(c, this); } catch (e) {}
-            }
-            c.dirty = true;
-          }).catch(() => {});
-        } catch (e) { /* 读档失败不该阻断生成 */ }
+        c.ready = SAVE.loadEdits(cx, cz).then(edits => {
+          if (!edits.length || this.chunks.get(k) !== c) return;
+          let stored = this.overrides.get(k);
+          if (!stored) { stored = new Map(); this.overrides.set(k, stored); }
+          let changed = false;
+          for (const [lx, y, lz, id] of edits) {
+            const pos = lx + ',' + y + ',' + lz;
+            if (stored.has(pos)) continue;
+            stored.set(pos, id);
+            c.set(lx, y, lz, id);
+            changed = true;
+            if (lx === 0) this.markDirty(cx - 1, cz);
+            if (lx === 15) this.markDirty(cx + 1, cz);
+            if (lz === 0) this.markDirty(cx, cz - 1);
+            if (lz === 15) this.markDirty(cx, cz + 1);
+          }
+          if (changed) {
+            LIGHT.computeChunkLight?.(c, this);
+            this.markDirty(cx, cz);
+          }
+        }).catch(() => console.warn('[engine] 区块存档读取失败', k));
       }
       // 光照
       if (typeof LIGHT.computeChunkLight === 'function') {
@@ -439,7 +441,7 @@
 
     markDirty(cx, cz) {
       const c = this.peek(cx, cz);
-      if (c) c.dirty = true;
+      if (c) { c.dirty = true; needsRender = true; }
     },
 
     // 供 mesher / 光照模块使用
@@ -530,12 +532,12 @@
   /* ============================================================
    * 5. 区块流式加载
    * ============================================================ */
-  function streamChunks(budget) {
+  function streamChunks(budget, distance = RENDER_DIST) {
     const pcx = Math.floor(player.pos.x / CHUNK_X);
     const pcz = Math.floor(player.pos.z / CHUNK_Z);
     let built = 0;
 
-    for (let r = 0; r <= RENDER_DIST && built < budget; r++) {
+    for (let r = 0; r <= distance && built < budget; r++) {
       for (let dx = -r; dx <= r && built < budget; dx++) {
         for (let dz = -r; dz <= r && built < budget; dz++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
@@ -575,18 +577,8 @@
       if (Number.isFinite(h)) player.pos.y = h + 2;
     }
   }
-  placeAtSurface();
-  if (typeof SAVE.loadPlayer === 'function') {
-    try {
-      Promise.resolve(SAVE.loadPlayer()).then(st => {
-        if (!st) return;
-        if (Array.isArray(st.pos)) player.pos.set(st.pos[0], st.pos[1], st.pos[2]);
-        if (typeof st.yaw === 'number') player.yaw = st.yaw;
-        if (typeof st.pitch === 'number') player.pitch = st.pitch;
-        if (st.flying) player.flying = true;
-      }).catch(() => {});
-    } catch (e) { /* ignore */ }
-  }
+  let worldReady = false;
+  let menu;
 
   /* ============================================================
    * 7. 输入
@@ -614,7 +606,11 @@
   // 比之前写死的 0.0022 低近一半 —— 那个值手感过快。
   function sensMultiplier() { return settings.sens * 0.00004; }
 
+  settings.sens = Number.isFinite(settings.sens) ? Math.max(1, Math.min(100, settings.sens)) : 30;
+  settings.fov = Number.isFinite(settings.fov) ? Math.max(60, Math.min(110, settings.fov)) : 75;
+
   function applyFov() {
+    needsRender = true;
     camera.fov = settings.fov;
     camera.updateProjectionMatrix();
   }
@@ -657,21 +653,35 @@
   })();
 
   const canvas = renderer.domElement;
-  canvas.addEventListener('click', () => {
-    if (!locked) canvas.requestPointerLock();
-  });
-  overlay.addEventListener('click', () => {
-    if (typeof SOUND.init === 'function') { try { SOUND.init(); } catch (e) {} }
-    canvas.requestPointerLock();
-  });
+  function resume() {
+    if (!worldReady || !menu.canPlay() || locked) return;
+    try { SOUND.init?.(); } catch { /* 静音环境也能进入游戏 */ }
+    const help = () => { loadingText.textContent = '请再次点击继续游戏，允许鼠标锁定'; };
+    try { canvas.requestPointerLock()?.catch(help); } catch { help(); }
+  }
+  canvas.addEventListener('click', resume);
 
   document.addEventListener('pointerlockchange', () => {
     locked = document.pointerLockElement === canvas;
-    overlay.classList.toggle('hide', locked);
+    needsRender = true;
+    overlay.classList.toggle('hide', locked || menu.picking());
     if (!locked) {
       for (const key of Object.keys(input)) input[key] = false;
       mining = false;
       placing = false;
+      menu.paused();
+      if (worldReady) saveNow();
+    }
+  });
+
+  function persistOnLeave() {
+    if (worldReady && menu.canPlay()) saveNow();
+  }
+  addEventListener('pagehide', persistOnLeave);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      persistOnLeave();
+      if (locked) document.exitPointerLock();
     }
   });
 
@@ -696,7 +706,7 @@
       case 'Space': input.jump = true; e.preventDefault(); break;
       case 'ShiftLeft': case 'ShiftRight': input.sprint = true; input.sneak = true; break;
       case 'KeyF': if (!e.repeat) player.flying = !player.flying; break;
-      case 'KeyE': toggleInventory(); break;
+      case 'KeyE': if (!e.repeat) menu.openPicker(); break;
     }
     if (e.code.startsWith('Digit')) {
       const n = +e.code.slice(5);
@@ -731,6 +741,7 @@
   });
 
   addEventListener('resize', () => {
+    needsRender = true;
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
@@ -750,9 +761,8 @@
 
   // 默认给玩家一排方块，否则开局面朝空手没法试玩
   const STARTER = [2, 3, 4, 1, 12, 6, 9, 13, 27];  // 草/土/圆石/石/雪/基岩/木板/玻璃/荧石
-  if (inventory && typeof inventory.add === 'function') {
-    for (const id of STARTER) { try { inventory.add(id, 64); } catch (e) {} }
-  }
+  let hotbar = STARTER.slice();
+  const icons = new Map();
 
   function tileCanvas(name, size) {
     const c = document.createElement('canvas');
@@ -776,13 +786,15 @@
   function blockIconURL(id) {
     const def = BLOCKS.DEF && BLOCKS.DEF[id];
     if (!def || !def.tiles) return null;
-    return tileCanvas(def.tiles[2] || def.tiles[0], 32);
+    if (!icons.has(id)) icons.set(id, tileCanvas(def.tiles[2] || def.tiles[0], 32));
+    return icons.get(id);
   }
 
   function buildHotbar() {
     hotbarEl.innerHTML = '';
     for (let i = 0; i < 9; i++) {
-      const id = STARTER[i];
+      const id = hotbar[i];
+      if (inventory) inventory.slots[i] = { id, count: 64 };
       const d = document.createElement('div');
       d.className = 'slot' + (i === hotbarIndex ? ' on' : '');
       const url = blockIconURL(id);
@@ -806,20 +818,23 @@
     [...hotbarEl.children].forEach((el, j) => el.classList.toggle('on', j === hotbarIndex));
   }
 
-  function currentBlockId() { return STARTER[hotbarIndex]; }
+  function currentBlockId() { return hotbar[hotbarIndex]; }
 
-  function toggleInventory() {
-    if (!locked) return;
-    document.exitPointerLock();
+  function assignBlock(id) {
+    if (!id || !BLOCKS.DEF[id]) return;
+    hotbar[hotbarIndex] = id;
+    buildHotbar();
+    saveNow();
   }
 
   function pickBlock() {
     const hit = targetBlock();
-    if (hit && typeof SOUND.play === 'function') { try { SOUND.play('pop', { volume: 0.4 }); } catch (e) {} }
+    if (!hit?.block) return;
+    const slot = hotbar.indexOf(hit.block);
+    if (slot === -1) assignBlock(hit.block);
+    else selectHotbar(slot);
+    try { SOUND.play?.('pop', { volume: 0.4 }); } catch { /* 声音不可用 */ }
   }
-
-  buildHotbar();
-  selectHotbar(0);
 
   /* ============================================================
    * 9. 拾取 / 挖掘 / 放置
@@ -1007,6 +1022,9 @@
   function tick() {
     requestAnimationFrame(tick);
     const now = performance.now();
+    // 暂停时只绘制发生改变的画面，避免在设置菜单里持续构建远处区块。
+    if (!worldReady || (!locked && !needsRender)) { prev = now; return; }
+    needsRender = false;
     let dt = (now - prev) / 1000;
     prev = now;
     if (dt > 0.1) dt = 0.1;             // 卡顿后别让物理一次跳太远
@@ -1029,7 +1047,8 @@
 
     // 区块流式
     const budget = frame < 120 ? REMESH_BUDGET_STARTUP : REMESH_BUDGET_STEADY;
-    streamChunks(budget);
+    if (locked) streamChunks(budget);
+    else streamChunks(9, 1);
     if (++unloadTimer % 90 === 0) unloadFarChunks();
 
     // 昼夜
@@ -1101,15 +1120,8 @@
       try { SOUND.setListener(eye.x, eye.y, eye.z); } catch (e) {}
     }
 
-    // 周期性存档
-    if (++saveTimer % 600 === 0 && typeof SAVE.savePlayer === 'function') {
-      try {
-        SAVE.savePlayer({
-          pos: [player.pos.x, player.pos.y, player.pos.z],
-          yaw: player.yaw, pitch: player.pitch, flying: player.flying,
-        });
-      } catch (e) {}
-    }
+    // 按时间间隔保存，低帧率也能按时落盘。
+    if (locked && now - saveTimer >= 10000) saveNow();
 
     // HUD
     if (now - hudTimer > 200) {
@@ -1167,7 +1179,51 @@
   /* ============================================================
    * 13. 启动
    * ============================================================ */
-  function boot() {
+  function saveNow() {
+    if (!worldReady) return Promise.resolve(false);
+    saveTimer = performance.now();
+    return SAVE.savePlayer({
+      pos: [player.pos.x, player.pos.y, player.pos.z],
+      yaw: player.yaw, pitch: player.pitch, flying: player.flying,
+      hotbar, selected: hotbarIndex, timeOfDay,
+    });
+  }
+
+  async function restoreWorld(snapshot) {
+    worldReady = false;
+    for (const c of world.chunks.values()) disposeChunk(c);
+    world.chunks.clear();
+    world.overrides.clear();
+    if (mobManager?.mobs) { mobManager.mobs.length = 0; syncMobs(); }
+    lastTargetKey = '';
+    breakProgress?.reset();
+    frame = 0;
+    if (typeof PlayerClass === 'function') Object.assign(player, new PlayerClass());
+    const state = snapshot.player;
+    if (state) {
+      player.pos.set(...state.pos);
+      player.yaw = state.yaw;
+      player.pitch = state.pitch;
+      player.flying = state.flying;
+    } else {
+      placeAtSurface();
+    }
+    hotbar = (state?.hotbar || STARTER).slice();
+    timeOfDay = state?.timeOfDay ?? 0.28;
+    buildHotbar();
+    selectHotbar(state?.selected ?? 0);
+    const near = world.chunk(Math.floor(player.pos.x / CHUNK_X), Math.floor(player.pos.z / CHUNK_Z));
+    await near?.ready;
+    needsRender = true;
+    worldReady = true;
+  }
+
+  async function boot() {
+    menu = global.VoxelMenu.mount({
+      save: SAVE, blocks: BLOCKS, icon: blockIconURL, resume, saveNow, restoreWorld,
+      currentId: currentBlockId, select: selectHotbar, selected: () => hotbarIndex, assign: assignBlock,
+    });
+    await restoreWorld({ player: await SAVE.loadPlayer() });
     const missing = [];
     // 后处理渲染目标的尺寸必须与画布一致，否则 Bloom 会错位
     BloomFX.setSize(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio());
@@ -1182,10 +1238,15 @@
     } else {
       loadingText.textContent = '就绪 · 渲染距离 ' + RENDER_DIST + ' 区块';
     }
+    menu.ready();
     tick();
   }
 
-  global.VoxelEngine = { scene, camera, renderer, world, player, inventory, atlas };
-  boot();
+  global.VoxelEngine = { scene, camera, renderer, world, player, inventory, atlas, saveNow };
+  global.VoxelEngine.ready = boot().catch(err => {
+    console.error('[engine] 启动失败', err);
+    loadingText.textContent = '启动失败，请检查游戏文件和存储空间';
+    throw err;
+  });
 
 })(window);

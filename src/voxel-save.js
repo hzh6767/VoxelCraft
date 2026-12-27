@@ -1,159 +1,269 @@
-// VoxelCraft — 世界存档
-// 挂在 window.VoxelSave 上。
-// Electron 渲染进程是沙盒化的，无 Node API 访问权限，存档用 IndexedDB + localStorage。
+// VoxelCraft 离线存档。保持 v1 数据库结构，兼容旧世界和旧版玩家位置。
 (function (global) {
   'use strict';
 
+  const PLAYER_KEY = 'voxelcraft:player';
+  // 区块键只能是 "cx,cz"。保留一条元数据记录，让导入与玩家状态同时提交。
+  const META = '@world';
+  const memory = new Map();
   let db = null;
-  let dbReady = null;        // Promise<IDBDatabase|null>，IndexedDB 就绪后 resolve
-  let inMemory = new Map();  // 降级方案
-  let persistent = false;
+  let player = null;
+  let worldId = '';
+  let revision = 0;
+  let initialized = false;
+  let degraded = false;
 
-  // IndexedDB 包装
-  function openDB() {
-    return new Promise((resolve, reject) => {
-      if (!global.indexedDB) {
-        console.warn('[VoxelSave] IndexedDB 不可用，降级为内存模式');
-        resolve(null);
-        return;
+  function validBlock(id) {
+    return Number.isInteger(id) && id >= 0 &&
+      (global.VoxelBlocks ? Object.hasOwn(global.VoxelBlocks.DEF, id) : id <= 39);
+  }
+
+  function chunkKey(cx, cz) {
+    if (![cx, cz].every(n => Number.isInteger(n) && n >= -(2 ** 27) && n < 2 ** 27)) {
+      throw new Error('区块坐标无效');
+    }
+    return cx + ',' + cz;
+  }
+
+  function compact(edits) {
+    if (!Array.isArray(edits)) throw new Error('方块列表无效');
+    const byPosition = new Map();
+    for (const row of edits) {
+      if (!Array.isArray(row) || row.length !== 4 || !row.every(Number.isInteger)) {
+        throw new Error('方块记录无效');
       }
+      const [x, y, z, id] = row;
+      if (x < 0 || x > 15 || z < 0 || z > 15 || y < 1 || y >= 128 || !validBlock(id)) {
+        throw new Error('方块坐标或类型无效');
+      }
+      // 0 是玩家挖掉的方块，必须保留。旧记录中同一位置以最后一次为准。
+      byPosition.set((y * 16 + z) * 16 + x, row.slice());
+    }
+    return Array.from(byPosition.values());
+  }
 
-      const req = global.indexedDB.open('VoxelCraft', 1);
-      req.onerror = () => {
-        console.warn('[VoxelSave] IndexedDB 打开失败，降级为内存模式');
-        resolve(null);
+  function normalizePlayer(state) {
+    if (state == null) return null;
+    const { pos, yaw = 0, pitch = 0, flying = false, hotbar, selected = 0, timeOfDay = 0.28 } = state;
+    if (!Array.isArray(pos) || pos.length !== 3 || !pos.every(Number.isFinite) ||
+        Math.abs(pos[0]) >= 2 ** 31 || Math.abs(pos[2]) >= 2 ** 31 ||
+        pos[1] < -10 || pos[1] > 1e6 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
+        Math.abs(pitch) > Math.PI / 2 || typeof flying !== 'boolean' ||
+        !Number.isInteger(selected) || selected < 0 || selected > 8 ||
+        !Number.isFinite(timeOfDay) || timeOfDay < 0 || timeOfDay >= 1) {
+      throw new Error('玩家位置、视角或时间无效');
+    }
+    const result = { pos: pos.slice(), yaw, pitch, flying, selected, timeOfDay };
+    if (hotbar !== undefined) {
+      if (!Array.isArray(hotbar) || hotbar.length !== 9 || !hotbar.every(id => id !== 0 && validBlock(id))) {
+        throw new Error('快捷栏数据无效');
+      }
+      result.hotbar = hotbar.slice();
+    }
+    return result;
+  }
+
+  function validateWorld(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || value.note ||
+        (value.format !== undefined && value.format !== 'VoxelCraft') ||
+        (value.version !== undefined && value.version !== 1) ||
+        !value.chunks || Array.isArray(value.chunks) || typeof value.chunks !== 'object') {
+      throw new Error('无法识别此世界存档或版本');
+    }
+    const chunks = {};
+    for (const [key, rows] of Object.entries(value.chunks)) {
+      const coords = key.split(',').map(Number);
+      if (coords.length !== 2 || key !== chunkKey(...coords)) throw new Error('区块名称无效');
+      chunks[key] = compact(rows);
+    }
+    return { format: 'VoxelCraft', version: 1, chunks, player: normalizePlayer(value.player) };
+  }
+
+  function openDB() {
+    return new Promise(resolve => {
+      let request;
+      let blocked = false;
+      try {
+        if (!global.indexedDB) return resolve(null);
+        request = global.indexedDB.open('VoxelCraft', 1);
+      } catch {
+        return resolve(null);
+      }
+      request.onblocked = () => { blocked = true; resolve(null); };
+      request.onerror = () => resolve(null);
+      request.onupgradeneeded = () => {
+        const d = request.result;
+        if (!d.objectStoreNames.contains('chunks')) d.createObjectStore('chunks', { keyPath: 'key' });
       };
-      req.onsuccess = () => {
-        persistent = true;
-        resolve(req.result);
-      };
-      req.onupgradeneeded = (e) => {
-        const d = e.target.result;
-        if (!d.objectStoreNames.contains('chunks')) {
-          d.createObjectStore('chunks', { keyPath: 'key' });
-        }
+      request.onsuccess = () => {
+        if (blocked) return request.result.close();
+        resolve(request.result);
       };
     });
   }
 
-  dbReady = openDB().then(d => { db = d; return d; });
+  // 所有写入均等到事务提交。请求成功之后整个事务仍有可能因空间不足而回滚。
+  function transaction(mode, run) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('chunks', mode);
+      let response;
+      tx.oncomplete = () => resolve(response?.result);
+      tx.onabort = () => reject(tx.error || new Error('存档事务已回滚'));
+      try {
+        response = run(tx.objectStore('chunks'));
+      } catch (err) {
+        tx.abort();
+        reject(err);
+      }
+    });
+  }
 
-  function writeEditToDb(d, key, lx, y, lz, id) {
-    if (!d) {
-      const rec = inMemory.get(key) || [];
-      rec.push([lx, y, lz, id]);
-      inMemory.set(key, rec);
-      return;
+  function markDegraded() {
+    degraded = true;
+    if (global.dispatchEvent) global.dispatchEvent(new Event('voxel-storage-warning'));
+  }
+
+  function cachedPlayer() {
+    try { return JSON.parse(global.localStorage.getItem(PLAYER_KEY)); }
+    catch { return null; }
+  }
+
+  function cachePlayer() {
+    try {
+      if (player) global.localStorage.setItem(PLAYER_KEY, JSON.stringify({ ...player, worldId, revision }));
+      else global.localStorage.removeItem(PLAYER_KEY);
+      return true;
+    } catch { return false; }
+  }
+
+  const ready = (async () => {
+    db = await openDB();
+    let meta;
+    if (db) {
+      db.onversionchange = () => { db.close(); db = null; markDegraded(); };
+      try { meta = await transaction('readonly', store => store.get(META)); }
+      catch { markDegraded(); }
     }
-    const tx = d.transaction(['chunks'], 'readwrite');
-    const store = tx.objectStore('chunks');
-    const req = store.get(key);
-    req.onsuccess = () => {
-      const rec = req.result || { key, edits: [] };
-      rec.edits.push([lx, y, lz, id]);
-      store.put(rec);
-    };
+    worldId = meta?.worldId || '';
+    revision = meta?.revision || 0;
+    const local = cachedPlayer();
+    try { player = normalizePlayer(meta?.player); } catch { markDegraded(); }
+    // 退出时 localStorage 同步写入，可能比最后一个已提交的事务更新。
+    if (local && (!meta || (local.worldId === worldId && local.revision > revision))) {
+      try {
+        player = normalizePlayer(local);
+        revision = Number.isSafeInteger(local.revision) ? local.revision : revision;
+      } catch { markDegraded(); }
+    }
+    initialized = true;
+  })();
+
+  let writes = ready;
+  function enqueue(operation) {
+    const result = writes.then(operation);
+    writes = result.catch(() => {});
+    return result;
   }
 
   function saveBlockEdit(cx, cz, lx, y, lz, id) {
-    const key = cx + ',' + cz;
-    // IndexedDB 打开是异步的。若在它 resolve 之前就把改动写进内存降级表，
-    // 这些改动永远进不了数据库（重启即丢）。所以未就绪时要等 dbReady 再写。
-    if (db) writeEditToDb(db, key, lx, y, lz, id);
-    else if (dbReady) dbReady.then(d => writeEditToDb(d, key, lx, y, lz, id));
-    else writeEditToDb(null, key, lx, y, lz, id);
-  }
-
-  function readEditsFromDb(d, key) {
-    if (!d) return Promise.resolve(inMemory.get(key) || []);
-    return new Promise((resolve) => {
-      const tx = d.transaction(['chunks'], 'readonly');
-      const req = tx.objectStore('chunks').get(key);
-      req.onsuccess = () => {
-        resolve((req.result && req.result.edits) || []);
-      };
-      req.onerror = () => resolve([]);
+    const key = chunkKey(cx, cz);
+    const [edit] = compact([[lx, y, lz, id]]);
+    return enqueue(async () => {
+      if (db && !memory.has(key)) {
+        try {
+          await transaction('readwrite', store => {
+            const read = store.get(key);
+            read.onsuccess = () => {
+              try {
+                store.put({ key, edits: compact([...(read.result?.edits || []), edit]) });
+              } catch { store.transaction.abort(); }
+            };
+          });
+          return true;
+        } catch { markDegraded(); }
+      }
+      // 本次会话中保留未落盘的操作，导出时也要包含这些改动。
+      memory.set(key, compact([...(memory.get(key) || []), edit]));
+      return false;
     });
   }
 
-  function loadEdits(cx, cz) {
-    const key = cx + ',' + cz;
-    // 同 saveBlockEdit：未就绪时先等 IndexedDB 打开，
-    // 否则会在数据库为空的内存表里读到空，开局附近的存档改动会整片丢失。
-    if (db) return readEditsFromDb(db, key);
-    if (dbReady) return dbReady.then(d => readEditsFromDb(d, key));
-    return readEditsFromDb(null, key);
+  async function loadEdits(cx, cz) {
+    const key = chunkKey(cx, cz);
+    await writes;
+    let stored;
+    if (db) {
+      try { stored = await transaction('readonly', store => store.get(key)); }
+      catch { markDegraded(); }
+    }
+    return compact([...(stored?.edits || []), ...(memory.get(key) || [])]);
   }
 
   function savePlayer(state) {
-    try {
-      global.localStorage.setItem('voxelcraft:player', JSON.stringify(state));
-    } catch (e) {
-      console.warn('[VoxelSave] localStorage 写入失败', e);
-    }
+    const next = normalizePlayer(state);
+    if (!initialized) return ready.then(() => savePlayer(next));
+    player = next;
+    revision++;
+    const cached = cachePlayer();
+    const meta = { key: META, worldId, revision, player };
+    return enqueue(async () => {
+      if (db) {
+        try {
+          await transaction('readwrite', store => store.put(meta));
+          return true;
+        } catch { markDegraded(); }
+      }
+      return cached;
+    });
   }
 
-  function loadPlayer() {
-    try {
-      const s = global.localStorage.getItem('voxelcraft:player');
-      return Promise.resolve(s ? JSON.parse(s) : null);
-    } catch (e) {
-      return Promise.resolve(null);
-    }
-  }
-
-  function clearWorld() {
-    inMemory.clear();
-    const clearDb = (d) => {
-      if (!d) return;
-      const tx = d.transaction(['chunks'], 'readwrite');
-      tx.objectStore('chunks').clear();
-    };
-    if (db) clearDb(db);
-    else if (dbReady) dbReady.then(clearDb);
-    try {
-      global.localStorage.removeItem('voxelcraft:player');
-    } catch (e) {}
-  }
-
-  function isPersistent() {
-    return persistent;
+  async function loadPlayer() {
+    await writes;
+    return normalizePlayer(player);
   }
 
   function exportWorld() {
-    const chunks = {};
-    if (db) {
-      // 同步导出不支持 IndexedDB，返回占位符
-      return { chunks: {}, note: '使用 IndexedDB 时需异步导出' };
-    }
-    for (const [key, edits] of inMemory) {
-      chunks[key] = edits;
-    }
-    const player = global.localStorage.getItem('voxelcraft:player');
-    return { chunks, player: player ? JSON.parse(player) : null };
+    return enqueue(async () => {
+      const chunks = {};
+      if (db) {
+        const records = await transaction('readonly', store => store.getAll());
+        for (const row of records) {
+          if (row.key !== META) chunks[row.key] = row.edits;
+        }
+      }
+      for (const [key, rows] of memory) chunks[key] = [...(chunks[key] || []), ...rows];
+      return validateWorld({ chunks, player });
+    });
   }
 
-  function importWorld(obj) {
-    if (!obj) return;
-    inMemory.clear();
-    if (obj.chunks) {
-      for (const key in obj.chunks) {
-        inMemory.set(key, obj.chunks[key]);
+  async function importWorld(value) {
+    // 完整校验在清空数据库之前。任何写入失败都由同一事务回滚。
+    const snapshot = validateWorld(value);
+    return enqueue(async () => {
+      const nextId = global.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random();
+      if (db) {
+        await transaction('readwrite', store => {
+          store.clear();
+          for (const [key, edits] of Object.entries(snapshot.chunks)) store.put({ key, edits });
+          store.put({ key: META, worldId: nextId, revision: 0, player: snapshot.player });
+        });
       }
-    }
-    if (obj.player) {
-      savePlayer(obj.player);
-    }
+      memory.clear();
+      if (!db) {
+        for (const [key, edits] of Object.entries(snapshot.chunks)) memory.set(key, compact(edits));
+      }
+      degraded = false;
+      worldId = nextId;
+      revision = 0;
+      player = normalizePlayer(snapshot.player);
+      cachePlayer();
+      return snapshot;
+    });
   }
 
   global.VoxelSave = {
-    saveBlockEdit,
-    loadEdits,
-    savePlayer,
-    loadPlayer,
-    clearWorld,
-    isPersistent,
-    exportWorld,
-    importWorld,
+    ready, saveBlockEdit, loadEdits, savePlayer, loadPlayer, exportWorld, importWorld, validateWorld,
+    clearWorld: () => importWorld({ chunks: {}, player: null }),
+    isPersistent: () => !!db && !degraded,
   };
 })(window);

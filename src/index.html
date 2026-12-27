@@ -2,7 +2,9 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VoxelCraft</title>
+<link rel="icon" href="icon.svg">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body {
@@ -71,11 +73,12 @@
   /* 开始 / 暂停遮罩 */
   #overlay {
     position: fixed; inset: 0; z-index: 40; display: flex;
-    flex-direction: column; align-items: center; justify-content: center;
+    flex-direction: column; align-items: center; justify-content: safe center;
+    overflow-y: auto; padding: 16px;
     background:
       radial-gradient(circle at 50% 40%, rgba(30,60,100,.55), rgba(8,16,28,.88)),
       rgba(8,16,28,.55);
-    color: #fff; text-align: center; cursor: pointer;
+    color: #fff; text-align: center;
     backdrop-filter: blur(3px);
   }
   #overlay.hide { display: none; }
@@ -93,7 +96,8 @@
   }
   #overlay .go {
     margin-top: 20px; padding: 11px 34px; border: 2px solid #fff; border-radius: 3px;
-    font-size: 16px; letter-spacing: 4px; background: rgba(255,255,255,.06);
+    font-size: 16px; letter-spacing: 4px; background: #9ce8b4; color: #102a29;
+    border-color: #dcffe3; border-bottom: 4px solid #51986a; font-weight: bold;
   }
   #overlay .loading { color: #ffd479; font-size: 13px; margin-top: 14px; height: 18px; }
 
@@ -124,20 +128,54 @@
     color: #9fc4e0; font-variant-numeric: tabular-nums;
   }
 
-  /* 物品栏 / 合成面板 */
+  button { color: inherit; font: inherit; cursor: pointer; }
+  button:disabled { cursor: wait; opacity: .55; }
+  button:focus-visible, #settings input:focus-visible { outline: 3px solid #ffda82; outline-offset: 3px; }
+  button:hover:not(:disabled) { filter: brightness(1.14); }
+  #overlay > * { flex-shrink: 0; }
+  #overlay .sub { color: #b4dcfc; font-weight: 600; margin-bottom: 16px; }
+  #overlay .go { margin-top: 10px; }
+  #settings { width: min(94vw, 430px); min-width: 0; margin-top: 16px; border-radius: 8px; }
+  .srow input[type=range] { min-width: 0; }
+  .world-controls { border-top: 1px solid #ffffff26; padding-top: 12px; margin-top: 14px; }
+  .world-actions { display: flex; gap: 10px; }
+  .world-actions button, #inv-close {
+    color: #e1f2ff; background: #1a3146; border: 1px solid #44627b; border-radius: 5px;
+    font-size: 13px; padding: 9px 14px; flex: 1;
+  }
+  .world-actions[hidden] { display: none; }
+  #save-status { font-size: 12px; color: #aedacb; min-height: 18px; margin: 8px 0 0; line-height: 1.5; }
+  #save-status[data-warning="true"] { color: #ffcb8c; }
+  #import-confirm { color: #ffe4cd; background: #703627; border-color: #b76c46; }
   #inventory {
-    position: fixed; inset: 0; z-index: 50; display: none;
-    align-items: center; justify-content: center;
-    background: rgba(0,0,0,.55);
+    position: fixed; inset: 0; z-index: 50; display: none; color: white;
+    align-items: center; justify-content: center; background: rgba(4,12,21,.76);
   }
   #inventory.show { display: flex; }
   #inv-panel {
-    background: #c6c6c6; border: 4px solid #555; border-radius: 2px;
-    padding: 14px; box-shadow: 0 8px 40px rgba(0,0,0,.6);
+    background: #102234; border: 1px solid #4f6e88; border-radius: 10px;
+    padding: 18px; width: min(96vw, 740px); max-height: 96vh; overflow: auto;
+    box-shadow: 0 8px 60px #0008;
   }
-  #inv-panel h2 { font: 13px/1 Consolas, monospace; color: #333; margin-bottom: 10px; }
-  .inv-row { display: flex; gap: 3px; margin-bottom: 8px; }
-  .inv-grid { display: grid; grid-template-columns: repeat(9, 42px); gap: 3px; }
+  #inv-panel header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #inv-panel h2 { font-size: 18px; letter-spacing: 3px; }
+  #inv-panel p { color: #b8d3eb; font-size: 13px; padding: 7px 0 15px; }
+  #inv-close { flex: none; }
+  .inv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 6px; }
+  .inv-grid button {
+    display: grid; justify-items: center; gap: 4px; background: #1d364d;
+    border: 1px solid #38526c; border-radius: 5px; font-size: 12px; padding: 8px 2px;
+  }
+  .inv-grid button[aria-pressed="true"] { background: #285144; border-color: #9ce8b4; }
+  .inv-grid img { width: 32px; height: 32px; image-rendering: pixelated; }
+  @media (max-height: 660px) {
+    #overlay h1 { font-size: 32px; }
+    #overlay .sub, #overlay .keys { margin-bottom: 5px; }
+    #overlay .keys { line-height: 1.75; }
+    #overlay .loading, #settings, #overlay .go { margin-top: 6px; }
+    #settings { padding: 10px 14px; }
+    .world-controls { margin-top: 8px; padding-top: 8px; }
+  }
 </style>
 </head>
 <body>
@@ -154,9 +192,13 @@
 
 <div id="hotbar"></div>
 
-<div id="inventory">
+<div id="inventory" role="dialog" aria-modal="true" aria-labelledby="inv-title">
   <div id="inv-panel">
-    <h2>物品栏</h2>
+    <header>
+      <h2 id="inv-title">方块选择</h2>
+      <button type="button" id="inv-close">关闭 · Esc</button>
+    </header>
+    <p id="inv-hint" aria-live="polite"></p>
     <div class="inv-grid" id="inv-grid"></div>
   </div>
 </div>
@@ -168,11 +210,11 @@
     <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 &nbsp;·&nbsp; <kbd>空格</kbd> 跳跃 / 游泳
     &nbsp;·&nbsp; <kbd>Shift</kbd> 潜行 / 加速<br>
     <kbd>左键</kbd> 挖掘 &nbsp;·&nbsp; <kbd>右键</kbd> 放置 &nbsp;·&nbsp; <kbd>中键</kbd> 取方块<br>
-    <kbd>1</kbd>–<kbd>9</kbd> / 滚轮 选方块 &nbsp;·&nbsp; <kbd>E</kbd> 物品栏
+    <kbd>1</kbd>–<kbd>9</kbd> / 滚轮 选方块 &nbsp;·&nbsp; <kbd>E</kbd> 选方块
     &nbsp;·&nbsp; <kbd>F</kbd> 飞行 &nbsp;·&nbsp; <kbd>F11</kbd> 全屏<br>
     <kbd>ESC</kbd> 释放鼠标 / 暂停
   </div>
-  <div class="go" id="go-text">点击开始游戏</div>
+  <button type="button" class="go" id="go-text" disabled>正在读取世界</button>
   <div class="loading" id="loading-text"></div>
 
   <div id="settings">
@@ -186,6 +228,18 @@
       <label for="set-fov">视野 FOV</label>
       <input type="range" id="set-fov" min="60" max="110" step="1" value="75">
       <span class="sval" id="set-fov-val">75</span>
+    </div>
+    <div class="world-controls">
+      <div class="world-actions" id="world-actions">
+        <button type="button" id="world-export" disabled>导出世界</button>
+        <button type="button" id="world-import" disabled>导入世界</button>
+      </div>
+      <div class="world-actions" id="import-actions" hidden>
+        <button type="button" id="import-confirm">确认替换当前世界</button>
+        <button type="button" id="import-cancel">取消</button>
+      </div>
+      <input type="file" accept=".json,application/json" id="world-file" hidden>
+      <p id="save-status" role="status"></p>
     </div>
   </div>
 </div>
@@ -207,6 +261,7 @@
 <script src="voxel-save.js"></script>     <!-- VoxelSave      — 存档 -->
 
 <!-- 粘合层：建场景、装配上面所有模块、主循环、UI。必须最后加载。 -->
+<script src="voxel-menu.js"></script>
 <script src="engine.js"></script>
 
 </body>
