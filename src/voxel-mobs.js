@@ -9,6 +9,7 @@
   };
   const V3 = global.THREE && global.THREE.Vector3 ? global.THREE.Vector3 : class { constructor(x, y, z) { this.x = x || 0; this.y = y || 0; this.z = z || 0; } };
 
+  const MAX_MOBS = 20;
   const TYPES = {
     pig: { passive: true, width: 0.9, height: 0.9, health: 10, speed: 2.0 },
     zombie: { hostile: true, width: 0.6, height: 1.8, health: 20, speed: 2.4, damage: 2, cooldown: 1.0, range: 1.6 },
@@ -49,7 +50,6 @@
       this.height = cfg.height;
 
       this.aiTimer = 0;
-      this.aiTarget = null;
       this.attackCooldown = 0;
     }
 
@@ -223,7 +223,7 @@
     }
 
     spawn(playerPos, world, timeOfDay = 0.5) {
-      if (this.mobs.length >= 20) return null;
+      if (this.mobs.length >= MAX_MOBS) return null;
       for (let tries = 0; tries < 10; tries++) {
         const angle = this.random() * Math.PI * 2;
         const dist = 17 + this.random() * 14;
@@ -250,5 +250,5 @@
     }
   }
 
-  global.VoxelMobs = { Mob, MobManager, TYPES, surfaceY };
+  global.VoxelMobs = { Mob, MobManager, TYPES, MAX_MOBS, surfaceY };
 })(window);

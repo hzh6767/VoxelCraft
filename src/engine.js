@@ -959,39 +959,11 @@
   if (typeof MOBS.MobManager === 'function') {
     try { mobManager = new MOBS.MobManager(); } catch (e) { console.warn('[engine] 生物管理器创建失败', e); }
   }
-  const mobRoot = new THREE.Group();
-  scene.add(mobRoot);
-  const mobMeshes = new Map();
+  const creatures = global.VoxelCreatures.create(THREE);
+  scene.add(creatures.group);
 
   function syncMobs() {
-    if (!mobManager || !Array.isArray(mobManager.mobs)) return;
-    const seen = new Set();
-    for (const mob of mobManager.mobs) {
-      if (!mob || !mob.pos) continue;
-      seen.add(mob);
-      let mesh = mobMeshes.get(mob);
-      if (!mesh) {
-        const w = (mob.width || (mob.type === 'pig' ? 0.9 : 0.6));
-        const h = (mob.height || (mob.type === 'pig' ? 0.9 : 1.8));
-        const color = mob.type === 'pig' ? 0xe0a0a0 : 0x4a7a4a;
-        mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(w, h, w),
-          new THREE.MeshLambertMaterial({ color })
-        );
-        mobMeshes.set(mob, mesh);
-        mobRoot.add(mesh);
-      }
-      mesh.position.set(mob.pos.x, mob.pos.y + (mob.height || 1.8) / 2, mob.pos.z);
-      mesh.rotation.y = mob.yaw || 0;
-    }
-    for (const [mob, mesh] of mobMeshes) {
-      if (!seen.has(mob) || !mob.alive) {
-        mobRoot.remove(mesh);
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-        mobMeshes.delete(mob);
-      }
-    }
+    creatures.update(mobManager?.mobs || []);
   }
 
   /* ============================================================
