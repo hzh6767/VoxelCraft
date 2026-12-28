@@ -13,7 +13,8 @@
    * ============================================================ */
   const CHUNK_X = 16, CHUNK_Z = 16, CHUNK_Y = 128, SEA_LEVEL = 56;
   let needsRender = true;
-  const RENDER_DIST = 8;                 // 区块
+  const compact = matchMedia('(pointer: coarse)').matches;
+  const RENDER_DIST = compact ? 5 : 8;     // 区块
   const DAY_LENGTH = 12 * 60;            // 一昼夜 12 分钟
 
   /* ============================================================
@@ -56,12 +57,20 @@
   const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 600);
   camera.rotation.order = 'YXZ';
 
-  const renderer = new THREE.WebGLRenderer({
-    antialias: false,                 // 体素游戏靠像素风，MSAA 收益低、开销高
-    powerPreference: 'high-performance',
-    alpha: false,
-  });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: false,
+      powerPreference: compact ? 'default' : 'high-performance',
+      alpha: false,
+    });
+  } catch (err) {
+    document.getElementById('go-text').textContent = '图形功能不可用';
+    document.getElementById('loading-text').textContent = '请在支持 WebGL 的浏览器中打开，并启用图形加速。';
+    console.warn('[engine] WebGL unavailable', err);
+    return;
+  }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, compact ? 1 : 1.5));
   renderer.setSize(innerWidth, innerHeight);
   document.getElementById('game').appendChild(renderer.domElement);
 
@@ -281,7 +290,7 @@
   // 相机每帧随玩家平移（见 updateSky），水平吸附到整格以免边缘抖动。
   const SHADOW_EXTENT = 70;
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(compact ? 1024 : 2048, compact ? 1024 : 2048);
   sun.shadow.camera.left = -SHADOW_EXTENT;
   sun.shadow.camera.right = SHADOW_EXTENT;
   sun.shadow.camera.top = SHADOW_EXTENT;
@@ -578,7 +587,7 @@
    * ============================================================ */
   const movement = global.VoxelControls.create();
   const input = movement.input;
-  let locked = false;
+  let playing = false;
   let mining = false;
   const editStatus = document.getElementById('edit-status');
   let hideEditStatus;
@@ -599,6 +608,7 @@
   function sensMultiplier() { return settings.sens * 0.00004; }
 
   settings.sens = Number.isFinite(settings.sens) ? Math.max(1, Math.min(100, settings.sens)) : 30;
+  settings.touch = typeof settings.touch === 'boolean' ? settings.touch : compact;
   settings.fov = Number.isFinite(settings.fov) ? Math.max(60, Math.min(110, settings.fov)) : 75;
 
   function applyFov() {
@@ -612,6 +622,16 @@
   }
 
   (function initSettingsUI() {
+    const touchOption = document.getElementById('set-touch');
+    if (!canvasCanLock()) settings.touch = true;
+    touchOption.checked = settings.touch;
+    touchOption.disabled = !canvasCanLock();
+    document.body.classList.toggle('touch-mode', settings.touch);
+    touchOption.addEventListener('change', () => {
+      settings.touch = touchOption.checked;
+      document.body.classList.toggle('touch-mode', settings.touch);
+      saveSettings();
+    });
     const sensEl = document.getElementById('set-sens');
     const sensVal = document.getElementById('set-sens-val');
     const fovEl = document.getElementById('set-fov');
@@ -644,33 +664,64 @@
     applyFov();
   })();
 
+  function canvasCanLock() {
+    return typeof renderer.domElement.requestPointerLock === 'function';
+  }
   const canvas = renderer.domElement;
+  const touch = global.VoxelTouch.mount({
+    canvas, movement, look: (dx, dy) => turn(dx, dy, 4), mine: setMining, action: gameAction,
+  });
+
+  function setPlaying(active) {
+    playing = active;
+    needsRender = true;
+    touch.show(active && settings.touch);
+    overlay.classList.toggle('hide', active || menu.picking());
+    if (!playing) {
+      releaseInput();
+      menu.paused();
+      if (worldReady && !menu.busy()) saveNow();
+    }
+  }
+
+  let contextLost = false;
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    contextLost = true;
+    pause();
+    loadingText.textContent = '图形连接中断，正在等待恢复。你仍可导出世界。';
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    needsRender = true;
+    loadingText.textContent = '画面已恢复，点击继续游戏。';
+  });
+
   function resume() {
-    if (!worldReady || !menu.canPlay() || locked) return;
+    if (!worldReady || !menu.canPlay() || playing || contextLost) return;
     try { SOUND.init?.(); } catch { /* 静音环境也能进入游戏 */ }
-    const help = () => { loadingText.textContent = '请再次点击继续游戏，允许鼠标锁定'; };
+    if (settings.touch) { setPlaying(true); return; }
+    const help = () => { loadingText.textContent = '请允许鼠标锁定，或在设置中启用触屏控制'; };
     try { canvas.requestPointerLock()?.catch(help); } catch { help(); }
   }
   canvas.addEventListener('click', resume);
 
   function acceptsGameInput() {
-    // The element may change before the pointerlockchange event is delivered.
-    // Respect the browser's current pointer owner even on the very first click.
-    return worldReady && document.pointerLockElement === canvas && menu.canPlay();
+    // Pointer ownership may change before the pointerlockchange event arrives.
+    return worldReady && !contextLost && (touch.active() || document.pointerLockElement === canvas) && menu.canPlay();
   }
 
   document.addEventListener('pointerlockchange', () => {
-    locked = document.pointerLockElement === canvas;
-    needsRender = true;
-    overlay.classList.toggle('hide', locked || menu.picking());
-    if (!locked) {
-      releaseInput();
-      menu.paused();
-      if (worldReady && !menu.busy()) saveNow();
-    }
+    if (!touch.active()) setPlaying(document.pointerLockElement === canvas);
   });
 
+  function pause() {
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    else if (playing) setPlaying(false);
+  }
+
   function releaseInput() {
+    touch.release();
     movement.clear();
     mining = false;
     editStatus.hidden = true;
@@ -679,7 +730,7 @@
   }
   addEventListener('blur', () => {
     releaseInput();
-    if (locked) document.exitPointerLock();
+    pause();
   });
 
   function persistOnLeave() {
@@ -689,18 +740,52 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       persistOnLeave();
-      if (locked) document.exitPointerLock();
+      pause();
     }
   });
 
-  document.addEventListener('mousemove', e => {
-    if (!acceptsGameInput()) return;
-    const s = sensMultiplier();
-    player.yaw -= e.movementX * s;
-    player.pitch -= e.movementY * s;
+  function turn(dx, dy, scale = 1) {
+    const s = sensMultiplier() * scale;
+    player.yaw -= dx * s;
+    player.pitch -= dy * s;
     const lim = Math.PI / 2 - 0.001;
     player.pitch = Math.max(-lim, Math.min(lim, player.pitch));
+  }
+  document.addEventListener('mousemove', e => {
+    if (document.pointerLockElement === canvas && acceptsGameInput()) turn(e.movementX, e.movementY);
   });
+
+  function setMining(held) {
+    mining = held;
+    if (!held) {
+      breakProgress?.reset();
+      crackEl.style.display = 'none';
+      return;
+    }
+    const hit = targetBlock();
+    if (hit && BLOCKS.hardnessOf(hit.block) === 0) breakBlockAt(hit);
+  }
+
+  function gameAction(action) {
+    if (!acceptsGameInput()) return;
+    if (action === 'undo' || action === 'redo') {
+      setMining(false);
+      editStatus.textContent = editor.replay(action === 'redo');
+      editStatus.hidden = false;
+      clearTimeout(hideEditStatus);
+      hideEditStatus = setTimeout(() => { editStatus.hidden = true; }, 2000);
+    } else if (action === 'picker' || action === 'trail') {
+      if (touch.active()) pause();
+      if (action === 'picker') menu.openPicker();
+      else menu.openTrail();
+    } else if (action === 'pause') pause();
+    else if (action === 'fly') player.flying = !player.flying;
+    else if (action === 'pick') pickBlock();
+    else if (action === 'place') {
+      const hit = targetBlock();
+      if (hit) placeBlockAt(hit);
+    }
+  }
 
   canvas.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -709,14 +794,7 @@
     const action = global.VoxelHistory.shortcut(e);
     if (action) {
       e.preventDefault();
-      if (e.repeat) return;
-      mining = false;
-      breakProgress?.reset();
-      crackEl.style.display = 'none';
-      editStatus.textContent = editor.replay(action === 'redo');
-      editStatus.hidden = false;
-      clearTimeout(hideEditStatus);
-      hideEditStatus = setTimeout(() => { editStatus.hidden = true; }, 2000);
+      if (!e.repeat) gameAction(action);
       return;
     }
     if (movement.set(e.code, true)) {
@@ -724,9 +802,10 @@
       return;
     }
     switch (e.code) {
-      case 'KeyF': if (!e.repeat) player.flying = !player.flying; break;
-      case 'KeyE': if (!e.repeat) menu.openPicker(); break;
-      case 'KeyM': if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) menu.openTrail(); break;
+      case 'Escape': if (touch.active()) pause(); break;
+      case 'KeyF': if (!e.repeat) gameAction('fly'); break;
+      case 'KeyE': if (!e.repeat) gameAction('picker'); break;
+      case 'KeyM': if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) gameAction('trail'); break;
     }
     if (e.code.startsWith('Digit')) {
       const n = +e.code.slice(5);
@@ -741,23 +820,14 @@
   }, { passive: true });
 
   canvas.addEventListener('mousedown', e => {
-    if (!acceptsGameInput()) return;
-    if (e.button === 0) {
-      mining = true;
-      const hit = targetBlock();
-      if (hit && BLOCKS.hardnessOf(hit.block) === 0) breakBlockAt(hit);
-    } else if (e.button === 2) {
-      // Handle a short click even if the press and release land between frames.
-      const hit = targetBlock();
-      if (hit) placeBlockAt(hit);
-    } else if (e.button === 1) pickBlock();
+    if (!acceptsGameInput() || touch.active()) return;
+    if (e.button === 0) setMining(true);
+    // A complete click may occur between frames.
+    else if (e.button === 2) gameAction('place');
+    else if (e.button === 1) pickBlock();
   });
   addEventListener('mouseup', e => {
-    if (e.button === 0) {
-      mining = false;
-      breakProgress?.reset();
-      crackEl.style.display = 'none';
-    }
+    if (e.button === 0 && !touch.active()) setMining(false);
   });
 
   addEventListener('resize', () => {
@@ -778,6 +848,10 @@
 
   let hotbarIndex = 0;
   const hotbarEl = document.getElementById('hotbar');
+  hotbarEl.addEventListener('click', e => {
+    const slot = e.target.closest('.slot');
+    if (slot && touch.active()) selectHotbar(Array.prototype.indexOf.call(hotbarEl.children, slot));
+  });
 
   // 默认给玩家一排方块，否则开局面朝空手没法试玩
   const STARTER = [2, 3, 4, 1, 12, 6, 9, 13, 27];  // 草/土/圆石/石/雪/基岩/木板/玻璃/荧石
@@ -1013,7 +1087,7 @@
     requestAnimationFrame(tick);
     const now = performance.now();
     // 暂停时只绘制发生改变的画面，避免在设置菜单里持续构建远处区块。
-    if (!worldReady || (!locked && !needsRender)) { prev = now; return; }
+    if (!worldReady || contextLost || (!playing && !needsRender)) { prev = now; return; }
     needsRender = false;
     let dt = (now - prev) / 1000;
     prev = now;
@@ -1021,7 +1095,7 @@
     fps = fps * 0.92 + (1 / Math.max(dt, 1e-4)) * 0.08;
 
     // 输入 → 物理
-    if (locked) {
+    if (playing) {
       updatePlayer(dt);
       // Keep coordinates inside the v1 save format even while flying.
       const edge = 2 ** 31 - 0.5;
@@ -1042,11 +1116,11 @@
     camera.rotation.set(player.pitch, player.yaw, 0);
 
     // 区块流式
-    streamer.draw(Math.floor(player.pos.x / CHUNK_X), Math.floor(player.pos.z / CHUNK_Z), locked);
+    streamer.draw(Math.floor(player.pos.x / CHUNK_X), Math.floor(player.pos.z / CHUNK_Z), playing);
     if (++unloadTimer % 90 === 0) unloadFarChunks();
 
     // 昼夜
-    if (locked) timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
+    if (playing) timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
     updateSky();
 
     // 挖掘 / 放置
@@ -1093,7 +1167,7 @@
     }
 
     // 生物
-    if (locked && mobManager && typeof mobManager.update === 'function') {
+    if (playing && mobManager && typeof mobManager.update === 'function') {
       try {
         mobManager.update(dt, world, player, timeOfDay);
       } catch (e) { /* 生物更新失败不该拖垮整个游戏 */ }
@@ -1106,10 +1180,11 @@
     }
 
     // 按时间间隔保存，低帧率也能按时落盘。
-    if (locked && now - saveTimer >= 10000) saveNow();
+    if (playing && now - saveTimer >= 10000) saveNow();
 
     // HUD
-    menu.updateTrail(locked);
+    menu.updateTrail(playing);
+    touch.update(player);
     if (now - hudTimer > 200) {
       hudTimer = now;
       const p = player.pos;
@@ -1177,8 +1252,9 @@
 
   async function prepareClose() {
     // 导入过程中不要把旧世界的玩家状态写入新存档。
-    if (locked) {
-      locked = false;
+    if (playing) {
+      playing = false;
+      touch.show(false);
       if (document.pointerLockElement) document.exitPointerLock();
     }
     if (worldReady && !menu.busy()) await saveNow();

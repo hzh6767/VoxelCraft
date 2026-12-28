@@ -1,0 +1,96 @@
+/* Controls are enabled separately, so a laptop with a touch screen can use either input. */
+#settings .title { display: flex; align-items: center; justify-content: space-between; }
+#touch-option {
+  display: flex; align-items: center; gap: 6px; letter-spacing: normal;
+  color: #dbe8f5; cursor: pointer; min-height: 24px;
+}
+#touch-option input { width: 16px; height: 16px; accent-color: #9ce8b4; }
+#touch-hint { display: none; max-width: 420px; font-size: 14px; line-height: 1.85; color: #dbe8f5; }
+.touch-mode #overlay .keys { display: none; }
+.touch-mode #touch-hint { display: block; }
+.touch-mode #game canvas, #touch-tools, .touch-play #hotbar {
+  touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none;
+}
+.touch-mode button { touch-action: manipulation; }
+.touch-mode #overlay button, .touch-mode #inv-panel button { min-height: 42px; }
+.touch-mode #trail-name { font-size: 16px; }
+#touch-tools {
+  position: fixed; inset: 0; z-index: 27; pointer-events: none;
+  --side: clamp(108px, 29vmin, 148px);
+  --bottom: calc(73px + env(safe-area-inset-bottom, 0px));
+  --left: max(13px, env(safe-area-inset-left, 0px));
+  --right: max(13px, env(safe-area-inset-right, 0px));
+  --top: max(10px, env(safe-area-inset-top, 0px));
+  font-family: system-ui, sans-serif;
+}
+#touch-tools button, #touch-stick {
+  touch-action: none; pointer-events: auto; color: white; background: #0b2637bd;
+  border: 1px solid #f1ffff83; border-bottom: 3px solid #0d233c9c; border-radius: 9px;
+  text-shadow: 0 1px 2px #00171d; font-weight: bold; font-size: 14px;
+  display: grid; place-content: center; -webkit-tap-highlight-color: transparent;
+}
+#touch-bar {
+  position: absolute; left: var(--left); top: var(--top); display: flex; gap: 5px;
+  max-width: calc(100vw - var(--left) - var(--right));
+}
+#touch-bar button { height: 42px; width: clamp(34px, calc((100vw - 64px) / 7), 50px); }
+#touch-bar [data-tool=undo], #touch-bar [data-tool=redo] { font: 700 24px/1 system-ui, sans-serif; }
+#touch-stick {
+  position: absolute; bottom: var(--bottom); left: var(--left); width: var(--side); height: var(--side);
+  border-radius: 50%; border: 2px solid #ffffff80; background: #0c253b6b;
+  box-shadow: inset 0 0 0 10px #ffffff13;
+}
+#touch-stick::before, #touch-stick::after {
+  content: ""; position: absolute; top: 10%; left: 50%; width: 1px; height: 80%; background: #ffffff5e;
+}
+#touch-stick::after { transform: rotate(90deg); }
+#touch-stick div {
+  position: relative; z-index: 1; width: calc(var(--side) * .38); height: calc(var(--side) * .38);
+  background: #e6f9ffe3; border: 3px solid #ffffff9c; border-radius: 50%;
+  box-shadow: 0 2px 6px #09182533; pointer-events: none;
+}
+#touch-stick.fast { border-color: #a9ffca; background: #163d3299; }
+#touch-stick.fast div { background: #9ce8b4; }
+#touch-actions {
+  position: absolute; bottom: var(--bottom); right: var(--right);
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px;
+  width: calc(var(--side) + 10px); height: var(--side);
+}
+#touch-actions button { background: #0b2637cc; }
+#touch-actions [data-tool=place] { color: #cdfede; background: #1c4d39d9; }
+#touch-tools button[aria-pressed=true], #touch-tools .held, #touch-tools button:active {
+  color: #113c32; background: #a8edc4; border-color: #d3ffed; text-shadow: none;
+}
+.touch-play #debug { display: none; }
+.touch-play #hotbar {
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  pointer-events: auto; border-radius: 5px; background: #0b2439aa;
+}
+.touch-play #hotbar .slot { cursor: pointer; }
+.touch-play #hotbar .slot.on { background: #baffd642; border-color: #c7ffdc; }
+.touch-play #edit-status { bottom: auto; top: calc(62px + env(safe-area-inset-top, 0px)); font-size: 12px; }
+.touch-play #trail-hud:not([hidden]) {
+  right: max(10px, env(safe-area-inset-right, 0px));
+  top: max(10px, env(safe-area-inset-top, 0px));
+}
+@media (max-width: 750px) {
+  .touch-play #trail-hud:not([hidden]) {
+    top: calc(60px + env(safe-area-inset-top, 0px)); max-width: 80vw; padding: 6px;
+  }
+  .touch-play #edit-status { top: calc(120px + env(safe-area-inset-top, 0px)); }
+}
+@media (max-height: 480px) {
+  .touch-mode #overlay { padding: 8px max(15px, env(safe-area-inset-left, 0px)); }
+  .touch-mode #overlay h1 { font-size: 28px; }
+  .touch-mode #overlay .sub, .touch-mode #settings .title { margin-bottom: 3px; }
+  .touch-mode #touch-hint { line-height: 1.45; font-size: 13px; }
+  .touch-mode #overlay .go { padding-block: 6px; margin-top: 5px; }
+  .touch-mode #overlay .loading { margin-top: 4px; }
+  .touch-mode #settings { padding: 6px 12px; }
+  .touch-mode .srow { margin-bottom: 6px; }
+}
+@media (max-height: 340px) {
+  #touch-tools { --side: 96px; --bottom: calc(52px + env(safe-area-inset-bottom, 0px)); }
+  .touch-play #hotbar .slot { width: 34px; height: 34px; }
+  .touch-play #hotbar .icon { width: 24px; height: 24px; }
+}

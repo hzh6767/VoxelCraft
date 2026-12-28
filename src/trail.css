@@ -130,3 +130,14 @@
   #trail-hud:not([hidden]) { right: 6px; top: 6px; gap: 5px; padding: 5px; }
   #world-actions button { padding-inline: 4px; }
 }
+
+@media (min-width: 530px) and (max-width: 740px) and (max-height: 550px) {
+  #trail-content { grid-template-columns: 32% minmax(0, 1fr); }
+  #trail-dialog figure { flex-direction: column; }
+  #trail-map { width: min(100%, 96vh - 180px); }
+  #trail-dialog figcaption { max-width: 100%; font-size: 11px; padding: 0 2px 4px; }
+  #trail-current { font-size: 12px; }
+  #trail-list { flex-basis: 0; min-height: 106px; }
+  #trail-empty { min-height: 100px; padding: 4px; }
+  #trail-dialog footer { margin-top: 6px; padding-top: 6px; }
+}

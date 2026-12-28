@@ -79,7 +79,8 @@
       }
       updatePicker();
       picker.classList.add('show');
-      document.exitPointerLock();
+      el('overlay').classList.add('hide');
+      if (document.pointerLockElement) document.exitPointerLock();
       grid.querySelector('[aria-pressed="true"]')?.focus();
     }
 

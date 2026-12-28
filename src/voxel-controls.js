@@ -10,6 +10,7 @@
   };
   const actions = new Map();
   for (const [action, codes] of Object.entries(bindings)) {
+    codes.push('touch-' + action);
     for (const code of codes) actions.set(code, action);
   }
 

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>VoxelCraft</title>
 <link rel="icon" href="icon.svg">
 <style>
@@ -105,7 +105,7 @@
     font-size: 16px; letter-spacing: 4px; background: #9ce8b4; color: #102a29;
     border-color: #dcffe3; border-bottom: 4px solid #51986a; font-weight: bold;
   }
-  #overlay .loading { color: #ffd479; font-size: 13px; margin-top: 14px; height: 18px; }
+  #overlay .loading { color: #ffd479; font-size: 13px; margin-top: 14px; min-height: 18px; }
 
   /* 设置面板 */
   #settings {
@@ -193,6 +193,7 @@
   }
 </style>
 <link rel="stylesheet" href="trail.css">
+<link rel="stylesheet" href="touch.css">
 </head>
 <body>
 
@@ -208,6 +209,24 @@
 </div>
 
 <div id="hotbar"></div>
+<div id="touch-tools" hidden>
+  <nav id="touch-bar" aria-label="游戏操作">
+    <button type="button" data-tool="pause">暂停</button>
+    <button type="button" data-tool="trail">地点</button>
+    <button type="button" data-tool="picker">选块</button>
+    <button type="button" data-tool="pick">取块</button>
+    <button type="button" data-tool="fly" aria-pressed="false">飞行</button>
+    <button type="button" data-tool="undo" aria-label="撤销">↶</button>
+    <button type="button" data-tool="redo" aria-label="重做">↷</button>
+  </nav>
+  <div id="touch-stick" aria-hidden="true"><div></div></div>
+  <div id="touch-actions">
+    <button type="button" data-press="mine">挖掘</button>
+    <button type="button" data-press="jump">跳跃</button>
+    <button type="button" data-tool="place">放置</button>
+    <button type="button" data-press="sneak">潜行</button>
+  </div>
+</div>
 <div id="trail-hud" hidden>
   <span id="trail-arrow" aria-hidden="true">↑</span>
   <div><bdi id="trail-destination"></bdi><span id="trail-distance"></span></div>
@@ -265,13 +284,16 @@
     &nbsp;·&nbsp; <kbd>F</kbd> 飞行 &nbsp;·&nbsp; <kbd>F11</kbd> 全屏<br>
     <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销 / <kbd>Y</kbd> 重做 &nbsp;·&nbsp; <kbd>M</kbd> 地点簿 &nbsp;·&nbsp; <kbd>ESC</kbd> 释放鼠标 / 暂停
   </div>
+  <p id="touch-hint">拖动左侧摇杆移动，推到外圈加速。<br>在空白处滑动转向，瞄准后按住「挖掘」或点「放置」。</p>
   <button type="button" class="go" id="go-text" disabled>正在读取世界</button>
   <div class="loading" id="loading-text"></div>
 
   <div id="settings">
-    <div class="title">设置 · Settings</div>
+    <div class="title">设置 · Settings
+      <label id="touch-option"><input type="checkbox" id="set-touch"> 触屏控制</label>
+    </div>
     <div class="srow">
-      <label for="set-sens">鼠标灵敏度</label>
+      <label for="set-sens">视角灵敏度</label>
       <input type="range" id="set-sens" min="1" max="100" step="1" value="30">
       <span class="sval" id="set-sens-val">30</span>
     </div>
@@ -309,6 +331,7 @@
 <script src="voxel-stream.js"></script>
 <script src="voxel-history.js"></script>
 <script src="voxel-controls.js"></script>
+<script src="voxel-touch.js"></script>
 <script src="voxel-player.js"></script>   <!-- VoxelPlayer    — 玩家物理 -->
 <script src="voxel-inventory.js"></script><!-- VoxelInventory — 背包 + 合成 -->
 <script src="voxel-mobs.js"></script>     <!-- VoxelMobs      — 生物 -->
