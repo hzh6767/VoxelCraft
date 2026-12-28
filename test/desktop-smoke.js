@@ -21,12 +21,13 @@ async function open(executablePath, root) {
     const relative = path.relative(root, profile);
     assert.ok(!path.isAbsolute(relative) && !relative.startsWith('..'), 'Expected an isolated profile');
     const page = await app.firstWindow({ timeout: 90000 });
-    page.on('pageerror', error => console.error('renderer error:', error.message));
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
     await page.waitForFunction(() => window.VoxelEngine && window.VoxelSave, null, { timeout: 60000 });
     await page.evaluate(() => VoxelEngine.ready);
     assert.equal(await page.locator('#go-text').isEnabled(), true);
     assert.equal(await page.evaluate(() => VoxelSave.isPersistent()), true);
-    return { app, page };
+    return { app, page, errors };
   } catch (error) {
     await app.close().catch(() => {});
     throw error;
@@ -60,6 +61,7 @@ async function run() {
       }
     });
     await closeWindow(current.app);
+    assert.deepEqual(current.errors, []);
     current = await open(executable, root);
     const snapshot = await current.page.evaluate(() => VoxelSave.exportWorld());
     assert.deepEqual(snapshot.player.pos, [10.25, 106, 8.5]);
@@ -76,6 +78,7 @@ async function run() {
     assert.equal(await current.page.evaluate(() => Object.keys(localStorage)
       .filter(key => key.startsWith('voxelcraft:pending:')).length), 0);
     await closeWindow(current.app);
+    assert.deepEqual(current.errors, []);
     current = null;
     console.log('Native desktop saved and restored 250 edits, a tracked landmark and player state.');
   } finally {
