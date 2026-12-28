@@ -92,6 +92,16 @@
     { dir: [ 0, 0,-1], corners: [[1,0,0],[0,0,0],[0,1,0],[1,1,0]], shade: 0.933, uAxis: 0, vAxis: 1, uDir: -1, vDir: 1 },
   ];
 
+  // AO samples are determined solely by the face and corner. Store the two
+  // tangential offsets and the diagonal once instead of allocating per vertex.
+  const AO_OFFSETS = FACES.map(face => face.corners.map(corner => {
+    const a = [0, 0, 0], b = [0, 0, 0];
+    a[face.uAxis] = corner[face.uAxis] ? 1 : -1;
+    b[face.vAxis] = corner[face.vAxis] ? 1 : -1;
+    return [...a, ...b, a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  }));
+  const OPAQUE = Uint8Array.from({ length: 256 }, (_, id) => BLK.isOpaque(id) ? 1 : 0);
+
   /* AO 亮度档位：0=最暗（三面被挡），3=无遮挡。
    * 只有 4 档时暗部会出现肉眼可见的色带，所以这里按感知曲线展开成 16 档，
    * 保留整数值 0..3 用于四顶点翻转的判断（翻转需要对角线和的大小）。 */
@@ -128,6 +138,14 @@
 
     const ox = chunk.cx * CHUNK_X;
     const oz = chunk.cz * CHUNK_Z;
+    const ids = chunk.blocks;
+    const aoVals = new Uint8Array(4);
+    const near = [];
+    if (world?.peek) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) near.push(world.peek(chunk.cx + dx, chunk.cz + dz));
+      }
+    }
 
     // 世界坐标取样（跨区块用 world；未加载的邻区块由 world 给默认值）
     function at(x, y, z) {
@@ -135,6 +153,8 @@
       if (y >= CHUNK_Y) return AIR;
       const lx = x - ox, lz = z - oz;
       if (lx >= 0 && lx < CHUNK_X && lz >= 0 && lz < CHUNK_Z) return chunk.get(lx, y, lz);
+      const neighbor = near[4 + (lx >> 4) + 3 * (lz >> 4)];
+      if (neighbor) return neighbor.get(x & 15, y, z & 15);
       if (world && typeof world.getBlock === 'function') return world.getBlock(x, y, z);
       return AIR;
     }
@@ -158,7 +178,7 @@
     function occludes(x, y, z) {
       const b = at(x, y, z);
       if (b === AIR) return 0;
-      return BLK.isOpaque(b) ? 1 : 0;
+      return OPAQUE[b];
     }
 
     const atlas = global.__voxelAtlas;
@@ -179,8 +199,14 @@
     for (let y = 0; y < CHUNK_Y; y++) {
       for (let lz = 0; lz < CHUNK_Z; lz++) {
         for (let lx = 0; lx < CHUNK_X; lx++) {
-          const id = chunk.get(lx, y, lz);
+          const index = (y * CHUNK_Z + lz) * CHUNK_X + lx;
+          const id = ids[index];
           if (id === AIR) continue;
+          // Reject buried blocks before looking up a face, texture or adjacent chunk.
+          if (lx > 0 && lx < 15 && lz > 0 && lz < 15 && y > 0 && y < 127 && OPAQUE[id] &&
+              OPAQUE[ids[index - 1]] && OPAQUE[ids[index + 1]] &&
+              OPAQUE[ids[index - 16]] && OPAQUE[ids[index + 16]] &&
+              OPAQUE[ids[index - 256]] && OPAQUE[ids[index + 256]]) continue;
 
           const wx = ox + lx, wz = oz + lz;
           const def = BLK.DEF && BLK.DEF[id];
@@ -231,35 +257,16 @@
             const nb = at(nx, ny, nz);
 
             // 可见性：邻块不透明 -> 剔除；邻块与自己同类 -> 剔除（水与水、玻璃与玻璃之间不出面）
-            if (BLK.isOpaque(nb)) continue;
-            if (nb === id) continue;
-            // 水下方块只对水露面：水面下的方块朝上的面若邻接水，仍绘制（水是半透明的）
-            if (isWater && BLK.isOpaque(nb)) continue;
+            if (OPAQUE[nb] || nb === id) continue;
 
             const target = isWater ? tr : op;
             const rect = uvRect((def && def.tiles && def.tiles[f]) || 'stone', blockHash(wx, y, wz));
 
-            // 依据面法线所在轴，取另外两轴作为切向
-            const axis = F.dir[0] !== 0 ? 0 : (F.dir[1] !== 0 ? 1 : 2);
-            const t1 = axis === 0 ? 1 : 0;
-            const t2 = axis === 2 ? 1 : 2;
-
-            // 四角 AO
-            const aoVals = [0, 0, 0, 0];
             for (let k = 0; k < 4; k++) {
-              const C = F.corners[k];                 // 面内 0/1 局部坐标
-              const s1 = C[t1] === 0 ? -1 : 1;
-              const s2 = C[t2] === 0 ? -1 : 1;
-              // 面外的邻居基准点
-              const bx = nx, by = ny, bz = nz;
-              let px1, py1, pz1, px2, py2, pz2, pcx, pcy, pcz;
-
-              const o1 = [0, 0, 0], o2 = [0, 0, 0], oc = [0, 0, 0];
-              o1[t1] = s1; o2[t2] = s2; oc[t1] = s1; oc[t2] = s2;
-
-              const side1 = occludes(bx + o1[0], by + o1[1], bz + o1[2]);
-              const side2 = occludes(bx + o2[0], by + o2[1], bz + o2[2]);
-              const corn  = occludes(bx + oc[0], by + oc[1], bz + oc[2]);
+              const offset = AO_OFFSETS[f][k];
+              const side1 = occludes(nx + offset[0], ny + offset[1], nz + offset[2]);
+              const side2 = occludes(nx + offset[3], ny + offset[4], nz + offset[5]);
+              const corn = occludes(nx + offset[6], ny + offset[7], nz + offset[8]);
 
               // 经典 AO 公式
               aoVals[k] = (side1 && side2) ? 0 : (3 - (side1 + side2 + corn));
@@ -272,14 +279,10 @@
             // 天光为主，方块光补充；再叠一点最低环境光，免得洞穴里全黑
             const lightMul = 0.18 + 0.62 * Math.max(skyL, blkL * 0.9) + 0.20 * blkL;
 
-            const uvs = [
-              [rect.u0, rect.v1], [rect.u1, rect.v1], [rect.u1, rect.v0], [rect.u0, rect.v0],
-            ];
-
             for (let k = 0; k < 4; k++) {
               const C = F.corners[k];
               target.pos.push(wx + C[0], y + C[1], wz + C[2]);
-              target.uv.push(uvs[k][0], uvs[k][1]);
+              target.uv.push(k === 0 || k === 3 ? rect.u0 : rect.u1, k < 2 ? rect.v1 : rect.v0);
               const b = shade * lightMul * AO_LEVELS[aoIndex(aoVals[k])];
               target.col.push(b, b, b);
               target.nrm.push(F.dir[0], F.dir[1], F.dir[2]);
