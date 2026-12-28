@@ -11,7 +11,7 @@ function createSave(localStorage) {
       localStorage,
       get indexedDB() { throw new Error('storage unavailable'); },
     };
-    for (const name of ['../src/voxel-blocks.js', '../src/voxel-save.js']) {
+    for (const name of ['../src/voxel-blocks.js', '../src/voxel-trail.js', '../src/voxel-save.js']) {
       delete require.cache[require.resolve(name)];
       require(name);
     }
@@ -147,4 +147,29 @@ test('loading an edit between two writes makes a read boundary', async () => {
   await first;
   assert.deepEqual(await check, [[15, 127, 15, 38]]);
   assert.deepEqual(await save.loadEdits(-1, -1), [[15, 127, 15, 36]]);
+});
+
+test('travel notes are optional, bounded and isolated across world replacements', async () => {
+  const save = createSave();
+  const note = { name: '🏕️ 北营地', pos: [-0.75, 72.25, 8] };
+  const trail = { points: [note], target: 0 };
+  const data = { chunks: {}, player: { ...player, trail: structuredClone(trail) } };
+  const snapshot = await save.importWorld(data);
+  data.player.trail.points[0].pos.fill(0);
+  snapshot.player.trail.points[0].name = '';
+  assert.deepEqual((await save.loadPlayer()).trail, trail);
+  const broken = [
+    null, {}, { points: [], target: 0 }, { ...trail, target: 0.5 }, { ...trail, target: -2 },
+    { ...trail, points: Array(25).fill(note) },
+    ...[null, {}, { name: 'XYZ', pos: new Array(3) },
+        ...[null, 5, '\n', '\u200b', '\ud800', 'abc\u202e', '地'.repeat(25)].map(name => ({ ...note, name })),
+        ...[[0, 0], [Infinity, 0, 0], [2 ** 31, 0, 0], [1, -11, 1], [1, 1, null]].map(pos => ({ ...note, pos })),
+    ].map(invalid => ({ ...trail, points: [invalid] })),
+  ];
+  for (const bad of broken) {
+    await assert.rejects(save.importWorld({ chunks: {}, player: { ...player, trail: bad } }));
+    assert.deepEqual((await save.exportWorld()).player.trail, trail);
+  }
+  await save.importWorld({ chunks: {}, player });
+  assert.deepEqual(await save.loadPlayer(), player);
 });

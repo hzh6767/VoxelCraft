@@ -51,15 +51,14 @@
   function normalizePlayer(state) {
     if (state == null) return null;
     const { pos, yaw = 0, pitch = 0, flying = false, hotbar, selected = 0, timeOfDay = 0.28 } = state;
-    if (!Array.isArray(pos) || pos.length !== 3 || !pos.every(Number.isFinite) ||
-        Math.abs(pos[0]) >= 2 ** 31 || Math.abs(pos[2]) >= 2 ** 31 ||
-        pos[1] < -10 || pos[1] > 1e6 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
+    if (!global.VoxelTrail.validPosition(pos) || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
         Math.abs(pitch) > Math.PI / 2 || typeof flying !== 'boolean' ||
         !Number.isInteger(selected) || selected < 0 || selected > 8 ||
         !Number.isFinite(timeOfDay) || timeOfDay < 0 || timeOfDay >= 1) {
       throw new Error('玩家位置、视角或时间无效');
     }
     const result = { pos: pos.slice(), yaw, pitch, flying, selected, timeOfDay };
+    if (state.trail !== undefined) result.trail = global.VoxelTrail.normalize(state.trail);
     if (hotbar !== undefined) {
       if (!Array.isArray(hotbar) || hotbar.length !== 9 || !hotbar.every(id => id !== 0 && validBlock(id))) {
         throw new Error('快捷栏数据无效');
