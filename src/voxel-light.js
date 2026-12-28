@@ -5,104 +5,142 @@
 (function (global) {
   'use strict';
 
-  const CHUNK_X = 16, CHUNK_Z = 16, CHUNK_Y = 128, SEA_LEVEL = 56;
+  const CHUNK_X = 16, CHUNK_Z = 16, CHUNK_Y = 128;
 
   const BLK = global.VoxelBlocks || { isOpaque: () => true, ID: { GLOWSTONE: 27, WATER: 15 } };
   const GLOWSTONE = BLK.ID.GLOWSTONE;
   const WATER = BLK.ID.WATER;
 
-  /* ============================================================
-   * 计算区块的天光和矿物光
-   * ============================================================ */
-  function computeChunkLight(chunk, world) {
-    // 初始化两个光照数组
-    chunk.skyLight = new Uint8Array(CHUNK_X * CHUNK_Z * CHUNK_Y);
-    chunk.blockLight = new Uint8Array(CHUNK_X * CHUNK_Z * CHUNK_Y);
+  const LAYER = CHUNK_X * CHUNK_Z;
+  const VOLUME = LAYER * CHUNK_Y;
+  const CENTER = 4 * VOLUME;
 
-    const idx = (y, lz, lx) => (y * CHUNK_Z + lz) * CHUNK_X + lx;
+  function skyColumn(chunk, column) {
+    let light = 15;
+    for (let i = VOLUME - LAYER + column; i >= 0; i -= LAYER) {
+      const id = chunk.blocks[i];
+      chunk.skyLight[i] = light;
+      if (BLK.isOpaque(id)) light = 0;
+      else if (id === WATER && light) light--;
+    }
+  }
 
-    // A) 天光：从上往下，被不透明方块阻挡
-    for (let lz = 0; lz < CHUNK_Z; lz++) {
-      for (let lx = 0; lx < CHUNK_X; lx++) {
-        let light = 15;
-        for (let y = CHUNK_Y - 1; y >= 0; y--) {
-          const id = chunk.blocks[idx(y, lz, lx)];
-          // 记录当前光照
-          chunk.skyLight[idx(y, lz, lx)] = light;
-          // 如果是不透明方块，光照衰减；水衰减 1，其他完全阻挡
-          if (BLK.isOpaque(id)) {
-            light = 0;
-          } else if (id === WATER) {
-            if (light > 0) light--;
-          }
-        }
+  // 光级最高 15，最多传播 14 步。改动的影响范围只会落在本区块和八邻区块。
+  // 用 3×3 的行优先编号拼接区块内索引。队列只访问已经加载的区块。
+  const pending = new Uint8Array(9 * VOLUME);
+  const links = new Int32Array(6);
+  function neighbors(address, slot, index) {
+    const x = index & 15, z = (index >> 4) & 15;
+    links[0] = x > 0 ? address - 1 : slot % 3 ? address - VOLUME + 15 : -1;
+    links[1] = x < 15 ? address + 1 : slot % 3 < 2 ? address + VOLUME - 15 : -1;
+    links[2] = z > 0 ? address - 16 : slot >= 3 ? address - 3 * VOLUME + 240 : -1;
+    links[3] = z < 15 ? address + 16 : slot < 6 ? address + 3 * VOLUME - 240 : -1;
+    links[4] = index >= LAYER ? address - LAYER : -1;
+    links[5] = index < VOLUME - LAYER ? address + LAYER : -1;
+  }
+
+  // Each non-opaque cell is one step dimmer than its brightest neighbour.
+  // Revisit neighbours on a change in either direction, including source removal.
+  function spread(center, cx, cz, world, start) {
+    const chunks = [];
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        chunks.push(dx || dz ? world?.peek?.(cx + dx, cz + dz) : center);
       }
     }
-
-    // B) 矿物光：从荧石源点 BFS 扩散
     const queue = [];
-    // 初始化：找所有荧石，加入队列
-    for (let y = 0; y < CHUNK_Y; y++) {
-      for (let lz = 0; lz < CHUNK_Z; lz++) {
-        for (let lx = 0; lx < CHUNK_X; lx++) {
-          const id = chunk.blocks[idx(y, lz, lx)];
-          if (id === GLOWSTONE) {
-            chunk.blockLight[idx(y, lz, lx)] = 15;
-            queue.push([lx, y, lz, 15]);
-          }
+    function enqueue(address) {
+      if (address >= 0 && !pending[address] && chunks[address >>> 15]?.blockLight) {
+        pending[address] = 1;
+        queue.push(address);
+      }
+    }
+    function seam(slot, inside, outside, stride) {
+      const light = chunks[slot]?.blockLight;
+      if (!light) return;
+      for (let y = 0; y < VOLUME; y += LAYER) {
+        for (let i = 0; i < 16 * stride; i += stride) {
+          const index = y + i + outside;
+          if (!light[index]) continue;
+          enqueue(slot * VOLUME + index);
+          if (center) enqueue(CENTER + y + i + inside);
         }
       }
     }
 
-    // BFS 扩散。用游标遍历而不是 Array.shift()：shift 是 O(n)，
-    // 会让整个 BFS 退化成 O(n²)。邻居方向表提到循环外，避免每节点重建。
-    const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    if (start !== undefined) {
+      enqueue(CENTER + start);
+    } else {
+      if (center) {
+        center.blockLight.fill(0);
+        const ids = center.blocks;
+        for (let i = ids.indexOf(GLOWSTONE); i >= 0; i = ids.indexOf(GLOWSTONE, i + 1)) {
+          enqueue(CENTER + i);
+        }
+      }
+      // 加载、重新读取或卸载时，重新核对四条接缝两侧的亮度。
+      seam(1, 0, 240, 1);
+      seam(3, 0, 15, 16);
+      seam(5, 15, 0, 16);
+      seam(7, 240, 0, 1);
+    }
+
+    let changed = 0;
     for (let head = 0; head < queue.length; head++) {
-      const node = queue[head];
-      const lx = node[0], y = node[1], lz = node[2], light = node[3];
-      if (light <= 0) continue;
-
-      for (let d = 0; d < dirs.length; d++) {
-        const dx = dirs[d][0], dy = dirs[d][1], dz = dirs[d][2];
-        const nlx = lx + dx, ny = y + dy, nlz = lz + dz;
-        if (nlx < 0 || nlx >= CHUNK_X || ny < 0 || ny >= CHUNK_Y || nlz < 0 || nlz >= CHUNK_Z) continue;
-
-        const nidx = idx(ny, nlz, nlx);
-        const newLight = light - 1;
-        if (chunk.blockLight[nidx] < newLight) {
-          chunk.blockLight[nidx] = newLight;
-          queue.push([nlx, ny, nlz, newLight]);
+      const address = queue[head];
+      pending[address] = 0;
+      const slot = address >>> 15, index = address & (VOLUME - 1);
+      const chunk = chunks[slot], id = chunk.blocks[index];
+      neighbors(address, slot, index);
+      let level = id === GLOWSTONE ? 15 : 0;
+      if (!level && !BLK.isOpaque(id)) {
+        for (const adjacent of links) {
+          const other = chunks[adjacent >>> 15];
+          if (!other?.blockLight) continue;
+          const candidate = other.blockLight[adjacent & (VOLUME - 1)] - 1;
+          if (candidate > level) level = candidate;
         }
       }
+      if (level === chunk.blockLight[index]) continue;
+      chunk.blockLight[index] = level;
+      changed |= 1 << slot;
+      for (const adjacent of links) enqueue(adjacent);
     }
+    for (let i = 0; i < 9; i++) {
+      if (changed & (1 << i)) world?.markDirty?.(cx + i % 3 - 1, cz + Math.floor(i / 3) - 1);
+    }
+  }
 
+  function computeChunkLight(chunk, world) {
+    chunk.skyLight ??= new Uint8Array(VOLUME);
+    chunk.blockLight ??= new Uint8Array(VOLUME);
+    for (let i = 0; i < LAYER; i++) skyColumn(chunk, i);
+    spread(chunk, chunk.cx ?? 0, chunk.cz ?? 0, world);
     chunk.lightReady = true;
   }
 
-  /* ============================================================
-   * 增量更新：方块改动时的局部光照调整
-   * ============================================================ */
   function onBlockChanged(x, y, z, oldId, newId, world) {
-    // 真正重算受影响区块的光照。
-    // 之前这里只 markDirty：那只让网格重建，网格读到的仍是旧的光照数组，
-    // 于是挖穿地表不会变亮、放下荧石也不会发光 —— 光照永远停在区块初次生成时的样子。
-    // 完整增量 BFS 较复杂，这里退一步：只重算该方块所在的区块
-    // （computeChunkLight 只遍历本区块，不碰整个世界），再让本区块与边界邻居重建网格。
     const cx = Math.floor(x / CHUNK_X), cz = Math.floor(z / CHUNK_Z);
-    if (!world) return;
-
-    if (typeof world.peek === 'function') {
-      const c = world.peek(cx, cz);
-      if (c) computeChunkLight(c, world);
-    }
-    if (typeof world.markDirty === 'function') {
-      world.markDirty(cx, cz);
-      for (let dcx = -1; dcx <= 1; dcx++) {
-        for (let dcz = -1; dcz <= 1; dcz++) {
-          world.markDirty(cx + dcx, cz + dcz);
+    const chunk = world?.peek?.(cx, cz);
+    if (chunk) {
+      if (!chunk.lightReady) computeChunkLight(chunk, world);
+      else {
+        const column = (z & 15) * CHUNK_X + (x & 15);
+        skyColumn(chunk, column);
+        if (oldId === GLOWSTONE || newId === GLOWSTONE || BLK.isOpaque(oldId) !== BLK.isOpaque(newId)) {
+          spread(chunk, cx, cz, world, y * LAYER + column);
         }
       }
     }
+    if (world?.markDirty) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) world.markDirty(cx + dx, cz + dz);
+      }
+    }
+  }
+
+  function onChunkRemoved(chunk, world) {
+    if (chunk.blockLight?.some(Boolean)) spread(null, chunk.cx, chunk.cz, world);
   }
 
   /* ============================================================
@@ -147,7 +185,7 @@
   global.VoxelLight = {
     CHUNK_X, CHUNK_Z, CHUNK_Y,
     computeChunkLight,
-    onBlockChanged,
+    onBlockChanged, onChunkRemoved,
     getSky,
     getBlockLight,
     _setWorld: (w) => { world = w; },  // 内部用，engine.js 会调用

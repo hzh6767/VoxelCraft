@@ -561,6 +561,7 @@
       if (Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz)) > RENDER_DIST + 2) {
         disposeChunk(c);
         world.chunks.delete(k);
+        LIGHT.onChunkRemoved?.(c, world);
       }
     }
   }

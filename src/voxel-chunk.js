@@ -47,6 +47,7 @@
     set(lx, y, lz, v) {
       if (y < 0 || y >= CHUNK_Y) return;
       this.blocks[this.idx(lx, y, lz)] = v;
+      this.heightMap = null;
     }
     getSky(lx, y, lz) {
       if (y < 0) return 0;
