@@ -653,6 +653,12 @@
   }
   canvas.addEventListener('click', resume);
 
+  function acceptsGameInput() {
+    // The element may change before the pointerlockchange event is delivered.
+    // Respect the browser's current pointer owner even on the very first click.
+    return worldReady && document.pointerLockElement === canvas && menu.canPlay();
+  }
+
   document.addEventListener('pointerlockchange', () => {
     locked = document.pointerLockElement === canvas;
     needsRender = true;
@@ -688,7 +694,7 @@
   });
 
   document.addEventListener('mousemove', e => {
-    if (!locked) return;
+    if (!acceptsGameInput()) return;
     const s = sensMultiplier();
     player.yaw -= e.movementX * s;
     player.pitch -= e.movementY * s;
@@ -699,7 +705,7 @@
   canvas.addEventListener('contextmenu', e => e.preventDefault());
 
   addEventListener('keydown', e => {
-    if (!locked || !menu.canPlay()) return;
+    if (!acceptsGameInput()) return;
     const action = global.VoxelHistory.shortcut(e);
     if (action) {
       e.preventDefault();
@@ -731,11 +737,11 @@
   addEventListener('keyup', e => movement.set(e.code, false));
 
   addEventListener('wheel', e => {
-    if (locked && e.deltaY !== 0) selectHotbar(hotbarIndex + (e.deltaY > 0 ? 1 : -1));
+    if (acceptsGameInput() && e.deltaY !== 0) selectHotbar(hotbarIndex + (e.deltaY > 0 ? 1 : -1));
   }, { passive: true });
 
   canvas.addEventListener('mousedown', e => {
-    if (!locked) return;
+    if (!acceptsGameInput()) return;
     if (e.button === 0) {
       mining = true;
       const hit = targetBlock();
