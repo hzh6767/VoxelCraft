@@ -14,8 +14,6 @@
   const CHUNK_X = 16, CHUNK_Z = 16, CHUNK_Y = 128, SEA_LEVEL = 56;
   let needsRender = true;
   const RENDER_DIST = 8;                 // 区块
-  const REMESH_BUDGET_STARTUP = 12;      // 开场赶进度
-  const REMESH_BUDGET_STEADY = 2;        // 稳态每帧重建上限
   const DAY_LENGTH = 12 * 60;            // 一昼夜 12 分钟
 
   /* ============================================================
@@ -335,6 +333,8 @@
     overrides: new Map(),      // "cx,cz" -> Map("lx,y,lz" -> id)，玩家改动，存档用
 
     chunk(cx, cz) {
+      const limit = 2 ** 27;
+      if (cx < -limit || cx >= limit || cz < -limit || cz >= limit) return null;
       const k = chunkKey(cx, cz);
       let c = this.chunks.get(k);
       if (c) return c;
@@ -376,10 +376,11 @@
             stored.set(pos, id);
             c.set(lx, y, lz, id);
             changed = true;
-            if (lx === 0) this.markDirty(cx - 1, cz);
-            if (lx === 15) this.markDirty(cx + 1, cz);
-            if (lz === 0) this.markDirty(cx, cz - 1);
-            if (lz === 15) this.markDirty(cx, cz + 1);
+            const dx = lx === 0 ? -1 : lx === 15 ? 1 : 0;
+            const dz = lz === 0 ? -1 : lz === 15 ? 1 : 0;
+            if (dx) this.markDirty(cx + dx, cz);
+            if (dz) this.markDirty(cx, cz + dz);
+            if (dx && dz) this.markDirty(cx + dx, cz + dz);
           }
           if (changed) {
             LIGHT.computeChunkLight?.(c, this);
@@ -398,6 +399,7 @@
     peek(cx, cz) { return this.chunks.get(chunkKey(cx, cz)); },
 
     getBlock(x, y, z) {
+      if (x < -(2 ** 31) || x >= 2 ** 31 || z < -(2 ** 31) || z >= 2 ** 31) return BLOCKS.ID.BEDROCK;
       if (y < 0) return BLOCKS.ID ? BLOCKS.ID.BEDROCK : 6;
       if (y >= CHUNK_Y) return 0;
       const cx = x >> 4, cz = z >> 4;
@@ -537,22 +539,7 @@
   /* ============================================================
    * 5. 区块流式加载
    * ============================================================ */
-  function streamChunks(budget, distance = RENDER_DIST) {
-    const pcx = Math.floor(player.pos.x / CHUNK_X);
-    const pcz = Math.floor(player.pos.z / CHUNK_Z);
-    let built = 0;
-
-    for (let r = 0; r <= distance && built < budget; r++) {
-      for (let dx = -r; dx <= r && built < budget; dx++) {
-        for (let dz = -r; dz <= r && built < budget; dz++) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-          const c = world.chunk(pcx + dx, pcz + dz);
-          if (c && c.dirty) { rebuildChunk(c); built++; }
-        }
-      }
-    }
-    return built;
-  }
+  const streamer = global.VoxelStream.create(world, rebuildChunk, RENDER_DIST);
 
   function unloadFarChunks() {
     const pcx = Math.floor(player.pos.x / CHUNK_X);
@@ -996,7 +983,7 @@
    * 12. 主循环
    * ============================================================ */
   let prev = performance.now();
-  let fps = 60, frame = 0, hudTimer = 0, saveTimer = 0, unloadTimer = 0;
+  let fps = 60, hudTimer = 0, saveTimer = 0, unloadTimer = 0;
 
   function updatePlayer(dt) {
     if (typeof player.update === 'function') {
@@ -1026,10 +1013,16 @@
     prev = now;
     if (dt > 0.1) dt = 0.1;             // 卡顿后别让物理一次跳太远
     fps = fps * 0.92 + (1 / Math.max(dt, 1e-4)) * 0.08;
-    frame++;
 
     // 输入 → 物理
-    if (locked) updatePlayer(dt);
+    if (locked) {
+      updatePlayer(dt);
+      // Keep coordinates inside the v1 save format even while flying.
+      const edge = 2 ** 31 - 0.5;
+      player.pos.x = Math.max(-edge, Math.min(edge, player.pos.x));
+      player.pos.z = Math.max(-edge, Math.min(edge, player.pos.z));
+      player.pos.y = Math.min(1e6, player.pos.y);
+    }
 
     // 掉出世界兜底
     if (player.pos.y < -10) {
@@ -1043,9 +1036,7 @@
     camera.rotation.set(player.pitch, player.yaw, 0);
 
     // 区块流式
-    const budget = frame < 120 ? REMESH_BUDGET_STARTUP : REMESH_BUDGET_STEADY;
-    if (locked) streamChunks(budget);
-    else streamChunks(9, 1);
+    streamer.draw(Math.floor(player.pos.x / CHUNK_X), Math.floor(player.pos.z / CHUNK_Z), locked);
     if (++unloadTimer % 90 === 0) unloadFarChunks();
 
     // 昼夜
@@ -1198,7 +1189,6 @@
     if (mobManager) { mobManager.reset(); syncMobs(); }
     lastTargetKey = '';
     breakProgress?.reset();
-    frame = 0;
     if (typeof PlayerClass === 'function') Object.assign(player, new PlayerClass());
     const state = snapshot.player;
     if (state) {
@@ -1214,8 +1204,7 @@
     timeOfDay = state?.timeOfDay ?? 0.28;
     buildHotbar();
     selectHotbar(state?.selected ?? 0);
-    const near = world.chunk(Math.floor(player.pos.x / CHUNK_X), Math.floor(player.pos.z / CHUNK_Z));
-    await near?.ready;
+    await streamer.prepare(Math.floor(player.pos.x / CHUNK_X), Math.floor(player.pos.z / CHUNK_Z));
     needsRender = true;
     worldReady = true;
   }
