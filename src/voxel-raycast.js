@@ -13,7 +13,7 @@
   /* ============================================================
    * DDA 射线投射
    * ============================================================ */
-  function raycast(origin, dir, maxDist, world, includeWater) {
+  function raycast(origin, dir, maxDist, world, includeWater, includePlants = false) {
     let x = Math.floor(origin.x);
     let y = Math.floor(origin.y);
     let z = Math.floor(origin.z);
@@ -37,8 +37,8 @@
       if (dist > maxDist) break;
 
       const id = world.getBlock(x, y, z);
-      if (BLK.isCross(id)) {
-        // 十字植物不可拾取
+      if (BLK.isCross(id) && !includePlants) {
+        // 行动和视线检测忽略植物，挖掘时可选中。
       } else if (id === BLK.ID.WATER && !includeWater) {
         // 水默认穿透
       } else if (id !== BLK.ID.AIR) {
@@ -106,8 +106,19 @@
   /* ============================================================
    * 放置检查
    * ============================================================ */
+  function overlaps(actor, x, y, z) {
+    const { x: px, y: py, z: pz } = actor.pos;
+    const width = actor.WIDTH ?? actor.width / 2;
+    const height = actor.HEIGHT ?? actor.height;
+    const half = Number.isFinite(width) ? width : 0.3;
+    const eps = 1e-8;
+    return Math.abs(px - x - 0.5) < half + 0.5 - eps &&
+      Math.abs(pz - z - 0.5) < half + 0.5 - eps &&
+      py < y + 1 - eps && py + (height || 1.8) > y + eps;
+  }
+
   function canPlaceAt(id, x, y, z, world, player) {
-    if (y < 0 || y >= 128) return false;
+    if (y < 1 || y >= 128) return false;
 
     const target = world.getBlock(x, y, z);
     if (target !== BLK.ID.AIR && target !== BLK.ID.WATER) return false;
@@ -118,22 +129,12 @@
       if (!BLK.isSolid(below)) return false;
     }
 
-    // AABB 碰撞检测
-    const px = player.pos.x, py = player.pos.y, pz = player.pos.z;
-    const W = player.WIDTH || 0.3, H = player.HEIGHT || 1.8;
-
-    const dx = Math.abs(px - (x + 0.5));
-    const dz = Math.abs(pz - (z + 0.5));
-    if (dx < W + 0.5 && dz < W + 0.5 && py < y + 1 && py + H > y) {
-      return false;
-    }
-
-    return true;
+    return !BLK.isSolid(id) || !overlaps(player, x, y, z);
   }
 
   global.VoxelRaycast = {
     raycast,
     BreakProgress,
-    canPlaceAt,
+    canPlaceAt, overlaps,
   };
 })(window);

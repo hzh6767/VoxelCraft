@@ -162,6 +162,50 @@ def test_storage(page, url):
     }""")
 
 
+def test_editing(page):
+    page.evaluate("""() => {
+        const {world, player} = VoxelEngine
+        player.flying = true
+        player.pos.set(8.5, 101, 8.5)
+        player.pitch = player.yaw = 0
+        world.setBlock(8, 102, 5, 1)
+        world.setBlock(8, 102, 6, 15)
+    }""")
+    page.locator("#go-text").click()
+    page.wait_for_function("document.pointerLockElement && VoxelEngine.camera.position.y > 102")
+
+    def blocks():
+        return page.evaluate("[6,7].map(z => VoxelEngine.world.getBlock(8,102,z))")
+
+    # Press and release twice in one frame so neither click can be lost.
+    page.evaluate("""() => {
+        const canvas = VoxelEngine.renderer.domElement
+        for (const name of ['mousedown','mouseup','mousedown','mouseup']) {
+            canvas.dispatchEvent(new MouseEvent(name, {button: 2, bubbles: true}))
+        }
+    }""")
+    assert blocks() == [2, 2]
+    for key, expected in [
+        ("Control+z", [2, 0]), ("Control+z", [15, 0]),
+        ("Control+y", [2, 0]), ("Control+Shift+z", [2, 2]),
+        ("Control+z", [2, 0]), ("Control+z", [15, 0]),
+    ]:
+        page.keyboard.press(key)
+        assert blocks() == expected
+    page.evaluate("document.exitPointerLock()")
+    expect(page.locator("#go-text")).to_be_visible()
+    page.evaluate("VoxelSave.flush()")
+    page.reload()
+    page.evaluate("VoxelEngine.ready")
+    assert blocks() == [15, 0]
+    page.locator("#go-text").click()
+    page.wait_for_function("!!document.pointerLockElement")
+    page.keyboard.press("Control+y")
+    assert blocks() == [15, 0]
+    expect(page.locator("#edit-status")).to_contain_text("没有")
+    page.evaluate("document.exitPointerLock()")
+
+
 def main():
     with serve_game() as url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -174,6 +218,7 @@ def main():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             test_storage(page, url)
+            test_editing(page)
             assert not errors, errors
         finally:
             browser.close()

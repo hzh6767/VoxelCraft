@@ -55,6 +55,12 @@
     background: #fff;
   }
 
+  #edit-status {
+    position: fixed; z-index: 21; left: 50%; transform: translateX(-50%); bottom: 94px;
+    max-width: 92vw; width: max-content; border-radius: 5px; padding: 7px 12px;
+    color: #e5f4f8; background: #0b1c29d9; pointer-events: none; font-size: 13px;
+  }
+
   /* 生命 / 氧气 */
   #stats {
     position: fixed; left: 50%; bottom: 68px; transform: translateX(-50%);
@@ -194,6 +200,7 @@
 <div id="crosshair"></div>
 <div id="debug"></div>
 <div id="crack"></div>
+<div id="edit-status" role="status" hidden></div>
 
 <div id="stats">
   <div class="bars" id="health"></div>
@@ -256,7 +263,7 @@
     <kbd>左键</kbd> 挖掘 &nbsp;·&nbsp; <kbd>右键</kbd> 放置 &nbsp;·&nbsp; <kbd>中键</kbd> 取方块<br>
     <kbd>1</kbd>–<kbd>9</kbd> / 滚轮 选方块 &nbsp;·&nbsp; <kbd>E</kbd> 选方块
     &nbsp;·&nbsp; <kbd>F</kbd> 飞行 &nbsp;·&nbsp; <kbd>F11</kbd> 全屏<br>
-    <kbd>M</kbd> 地点簿 &nbsp;·&nbsp; <kbd>ESC</kbd> 释放鼠标 / 暂停
+    <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销 / <kbd>Y</kbd> 重做 &nbsp;·&nbsp; <kbd>M</kbd> 地点簿 &nbsp;·&nbsp; <kbd>ESC</kbd> 释放鼠标 / 暂停
   </div>
   <button type="button" class="go" id="go-text" disabled>正在读取世界</button>
   <div class="loading" id="loading-text"></div>
@@ -299,6 +306,7 @@
 <script src="voxel-light.js"></script>    <!-- VoxelLight     — 光照传播 -->
 <script src="voxel-chunk.js"></script>    <!-- VoxelChunk     — 区块存储 + 网格构建 -->
 <script src="voxel-raycast.js"></script>  <!-- VoxelRaycast   — 射线拾取 + 挖掘/放置规则 -->
+<script src="voxel-history.js"></script>
 <script src="voxel-controls.js"></script>
 <script src="voxel-player.js"></script>   <!-- VoxelPlayer    — 玩家物理 -->
 <script src="voxel-inventory.js"></script><!-- VoxelInventory — 背包 + 合成 -->

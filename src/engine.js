@@ -407,7 +407,9 @@
     },
 
     setBlock(x, y, z, id, opts) {
-      if (y < 1 || y >= CHUNK_Y) return false;
+      if (![x, y, z, id].every(Number.isInteger) || y < 1 || y >= CHUNK_Y ||
+          x < -(2 ** 31) || x >= 2 ** 31 || z < -(2 ** 31) || z >= 2 ** 31 ||
+          !Object.hasOwn(BLOCKS.DEF, id)) return false;
       const cx = x >> 4, cz = z >> 4, lx = x & 15, lz = z & 15;
       const c = this.chunks.get(chunkKey(cx, cz));
       if (!c) return false;
@@ -590,7 +592,8 @@
   const input = movement.input;
   let locked = false;
   let mining = false;
-  let placing = false;
+  const editStatus = document.getElementById('edit-status');
+  let hideEditStatus;
 
   const overlay = document.getElementById('overlay');
   const loadingText = document.getElementById('loading-text');
@@ -676,7 +679,7 @@
   function releaseInput() {
     movement.clear();
     mining = false;
-    placing = false;
+    editStatus.hidden = true;
     breakProgress?.reset();
     crackEl.style.display = 'none';
   }
@@ -709,6 +712,19 @@
 
   addEventListener('keydown', e => {
     if (!locked || !menu.canPlay()) return;
+    const action = global.VoxelHistory.shortcut(e);
+    if (action) {
+      e.preventDefault();
+      if (e.repeat) return;
+      mining = false;
+      breakProgress?.reset();
+      crackEl.style.display = 'none';
+      editStatus.textContent = editor.replay(action === 'redo');
+      editStatus.hidden = false;
+      clearTimeout(hideEditStatus);
+      hideEditStatus = setTimeout(() => { editStatus.hidden = true; }, 2000);
+      return;
+    }
     if (movement.set(e.code, true)) {
       e.preventDefault();
       return;
@@ -732,13 +748,22 @@
 
   canvas.addEventListener('mousedown', e => {
     if (!locked) return;
-    if (e.button === 0) mining = true;
-    else if (e.button === 2) placing = true;
-    else if (e.button === 1) pickBlock();
+    if (e.button === 0) {
+      mining = true;
+      const hit = targetBlock();
+      if (hit && BLOCKS.hardnessOf(hit.block) === 0) breakBlockAt(hit);
+    } else if (e.button === 2) {
+      // Handle a short click even if the press and release land between frames.
+      const hit = targetBlock();
+      if (hit) placeBlockAt(hit);
+    } else if (e.button === 1) pickBlock();
   });
   addEventListener('mouseup', e => {
-    if (e.button === 0) mining = false;
-    if (e.button === 2) placing = false;
+    if (e.button === 0) {
+      mining = false;
+      breakProgress?.reset();
+      crackEl.style.display = 'none';
+    }
   });
 
   addEventListener('resize', () => {
@@ -840,6 +865,9 @@
   /* ============================================================
    * 9. 拾取 / 挖掘 / 放置
    * ============================================================ */
+  const editor = new global.VoxelHistory.History(world, (x, y, z) =>
+    RAYCAST.overlaps(player, x, y, z) ||
+    mobManager?.mobs.some(mob => mob.alive && RAYCAST.overlaps(mob, x, y, z)));
   const raycastFn = pick(RAYCAST, ['raycast', 'cast', 'rayCast']);
   const BreakProgress = RAYCAST.BreakProgress;
   let breakProgress = (typeof BreakProgress === 'function') ? new BreakProgress() : null;
@@ -856,7 +884,7 @@
     if (!raycastFn) return null;
     camera.getWorldDirection(_dir);
     try {
-      return raycastFn(eyePos(), _dir, 5.0, world, false);
+      return raycastFn(eyePos(), _dir, 5.0, world, false, true);
     } catch (e) {
       // 签名漂移时退化为 (origin, dir, dist, world)
       try { return raycastFn(eyePos(), _dir, 5.0, world); } catch (e2) { return null; }
@@ -871,8 +899,8 @@
 
   function breakBlockAt(hit) {
     const id = world.getBlock(hit.x, hit.y, hit.z);
-    if (!id) return;
-    world.setBlock(hit.x, hit.y, hit.z, 0);
+    if (!id || id !== hit.block || BLOCKS.hardnessOf(id) === Infinity ||
+        !editor.change(hit.x, hit.y, hit.z, BLOCKS.ID.AIR)) return;
     if (typeof SOUND.play === 'function') {
       try { SOUND.play(soundFor(id, 'break'), { volume: 0.7 }); } catch (e) {}
     }
@@ -881,13 +909,8 @@
   function placeBlockAt(hit) {
     const id = currentBlockId();
     const x = hit.x + (hit.nx || 0), y = hit.y + (hit.ny || 0), z = hit.z + (hit.nz || 0);
-    if (typeof RAYCAST.canPlaceAt === 'function') {
-      let ok = false;
-      try { ok = RAYCAST.canPlaceAt(id, x, y, z, world, player); }
-      catch (e) { ok = true; }        // 签名不符时放行，总比不能建造好
-      if (!ok) return;
-    }
-    if (world.setBlock(x, y, z, id) && typeof SOUND.play === 'function') {
+    if (!RAYCAST.canPlaceAt(id, x, y, z, world, player)) return;
+    if (editor.change(x, y, z, id) && typeof SOUND.play === 'function') {
       try { SOUND.play(soundFor(id, 'place'), { volume: 0.6 }); } catch (e) {}
     }
   }
@@ -1064,13 +1087,10 @@
         crackEl.style.display = 'none';
         if (breakProgress && typeof breakProgress.reset === 'function') breakProgress.reset();
       }
-
-      if (placing) {
-        placeBlockAt(hit);
-        placing = false;                 // 按住不连发，一次点击放一块
-      }
     } else {
       highlight.visible = false;
+      breakProgress?.reset();
+      lastTargetKey = '';
       crackEl.style.display = 'none';
     }
 
@@ -1172,6 +1192,8 @@
     for (const c of world.chunks.values()) disposeChunk(c);
     world.chunks.clear();
     world.overrides.clear();
+    editor.clear();
+    editStatus.hidden = true;
     if (mobManager) { mobManager.reset(); syncMobs(); }
     lastTargetKey = '';
     breakProgress?.reset();
