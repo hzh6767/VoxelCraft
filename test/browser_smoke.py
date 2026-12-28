@@ -44,6 +44,12 @@ def test_storage(page, url):
     page.wait_for_function("!!document.pointerLockElement")
     page.evaluate("document.exitPointerLock()")
     expect(page.locator("#go-text")).to_be_visible()
+    # Place a landmark through the native dialog, then move away from it.
+    page.locator("#trail-open").click()
+    page.locator("#trail-name").fill("营地")
+    page.locator("#trail-submit").click()
+    page.locator(".trail-entry .track").click()
+    page.locator("#trail-close").click()
     page.evaluate("""async () => {
         const {world, player} = VoxelEngine
         player.pos.set(8.25, 96, 8.75)
@@ -59,6 +65,24 @@ def test_storage(page, url):
     snapshot = page.evaluate("VoxelSave.exportWorld()")
     assert sorted(snapshot["chunks"]["0,0"]) == [[3, 102, 6, 0], [5, 101, 8, 27]]
     assert snapshot["player"]["selected"] == 3
+    assert snapshot["player"]["trail"]["target"] == 0
+    assert snapshot["player"]["trail"]["points"][0]["name"] == "营地"
+    page.locator("#go-text").click()
+    page.wait_for_function("!!document.pointerLockElement")
+    expect(page.locator("#trail-destination")).to_have_text("营地")
+    page.keyboard.press("m")
+    page.wait_for_function("!document.pointerLockElement")
+    expect(page.locator("#trail-dialog")).to_be_visible()
+    page.locator('[data-action="rename"]').click()
+    page.locator("#trail-name").fill("<b>北门</b>")
+    page.keyboard.press("Enter")
+    expect(page.locator(".trail-entry.active bdi")).to_have_text("<b>北门</b>")
+    expect(page.locator(".trail-entry b")).to_have_count(0)
+    page.locator('[data-action="remove"]').click()
+    page.locator('[data-action="keep"]').click()
+    page.keyboard.press("Escape")
+    expect(page.locator("#trail-dialog")).to_be_hidden()
+    snapshot = page.evaluate("VoxelSave.exportWorld()")
     assert page.evaluate(
         "VoxelEngine.inventory.getSelected().id === 22 && VoxelEngine.player.flying"
     )
@@ -97,6 +121,10 @@ def test_storage(page, url):
     imported = page.evaluate("VoxelSave.exportWorld()")
     assert imported["chunks"] == other["chunks"]
     assert imported["player"]["pos"] == other["player"]["pos"]
+    assert "trail" not in imported["player"]
+    page.locator("#trail-open").click()
+    expect(page.locator("#trail-empty")).to_be_visible()
+    page.locator("#trail-close").click()
 
     # Fail the second put after clear(). The whole transaction must roll back.
     failed, restored = page.evaluate("""async () => {

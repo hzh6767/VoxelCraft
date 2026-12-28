@@ -3,6 +3,7 @@ dist/
 *.log
 .DS_Store
 *.tmp
+__pycache__/
 
 # 本地调试产物
 .capture.js

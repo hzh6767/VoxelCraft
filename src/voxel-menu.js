@@ -10,7 +10,8 @@
     '云杉木板', '黏土', '南瓜',
   ];
 
-  function mount({ save, blocks, icon, resume, saveNow, restoreWorld, currentId, select, selected, assign }) {
+  function mount({ save, book, player, blocks, icon, resume, saveNow, restoreWorld, currentId, select, selected, assign }) {
+    const trail = global.VoxelTrailUI.mount({ book, player, save, saveNow, resume });
     const el = id => document.getElementById(id);
     const go = el('go-text');
     const picker = el('inventory');
@@ -33,6 +34,7 @@
     function controls(waiting) {
       busy = waiting;
       go.disabled = busy || !!staged;
+      el('trail-open').disabled = busy || !!staged;
       el('world-export').disabled = busy;
       el('world-import').disabled = busy;
       el('import-confirm').disabled = busy;
@@ -105,6 +107,10 @@
       }
     });
 
+    function openTrail() {
+      if (!busy && !staged && !picking()) trail.open();
+    }
+    el('trail-open').addEventListener('click', openTrail);
     go.addEventListener('click', resume);
     global.addEventListener('voxel-storage-warning', storageStatus);
     el('world-export').addEventListener('click', async () => {
@@ -137,7 +143,8 @@
         const data = save.validateWorld(JSON.parse(await input.text()));
         const count = Object.values(data.chunks).reduce((total, rows) => total + rows.length, 0);
         staged = data;
-        notice('含 ' + count + ' 处方块改动。替换后原世界将被覆盖，无法撤销。', true);
+        const locations = data.player?.trail?.points.length || 0;
+        notice('含 ' + count + ' 处方块改动和 ' + locations + ' 个地点。替换后原世界将被覆盖，无法撤销。', true);
       } catch {
         notice('文件格式或数据无效，当前世界保持不变。', true);
       } finally {
@@ -176,9 +183,9 @@
     });
 
     return {
-      picking, openPicker,
+      picking, openPicker, openTrail, updateTrail: trail.update,
       busy: () => busy,
-      canPlay: () => !busy && !staged && !picking(),
+      canPlay: () => !busy && !staged && !picking() && !trail.visible(),
       ready() {
         go.textContent = '开始游戏';
         controls(false);

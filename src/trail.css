@@ -1,0 +1,132 @@
+/* 地点簿和游戏中的方向提示 */
+#trail-open { background: #244e46; border-color: #5a927f; color: #daffdf; }
+#trail-dialog {
+  --border: #34506a;
+  --sub: #b0cce0;
+  --mint: #a0efc1;
+  margin: auto;
+  width: min(94vw, 850px);
+  max-width: none; max-height: 96vh;
+  padding: 20px;
+  color: #ebf6ff; background: #102235;
+  border: 1px solid #537289; border-radius: 12px;
+  box-shadow: 0 20px 60px #030b1677;
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 14px; line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: contain;
+}
+#trail-dialog::backdrop { background: #020c18b5; }
+#trail-dialog button {
+  flex: none; font-weight: 500;
+  color: #d8eafa; background: #20394e;
+  border: 1px solid #40607a; border-radius: 6px;
+  padding: 7px 12px;
+}
+#trail-dialog button:disabled { cursor: default; }
+#trail-dialog header, #trail-dialog footer, #trail-form {
+  display: flex; align-items: center; gap: 9px;
+}
+#trail-dialog header { padding-bottom: 14px; }
+#trail-heading { font-size: 22px; letter-spacing: 2px; }
+#trail-count { color: var(--mint); padding-left: 3px; }
+#trail-close, #trail-play { margin-left: auto; }
+#trail-content {
+  display: grid; grid-template-columns: 38% minmax(0, 1fr); gap: 20px;
+}
+#trail-dialog figure {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  color: #9bbdd4; background: linear-gradient(140deg, #102e3b, #0b1d2d);
+  border: 1px solid var(--border); border-radius: 8px;
+}
+#trail-map {
+  width: min(100%, 96vh - 226px); aspect-ratio: 1;
+  min-width: min(100%, 175px); margin: auto; height: auto;
+}
+#trail-dialog figcaption {
+  font-size: 12px; line-height: 1.8; text-align: center; padding: 0 8px 10px;
+}
+#trail-current, #trail-scale { display: block; }
+#trail-current { color: #dcf4fb; font-size: 13px; }
+#trail-dialog section { display: flex; flex-direction: column; min-width: 0; }
+#trail-name {
+  flex: 1; min-width: 0; user-select: text; font: inherit; color: white;
+  padding: 8px 12px; border: 1px solid #53728a; border-radius: 6px; background: #091b2b;
+}
+#trail-name::placeholder { color: #92abc0; }
+#trail-name:focus { outline: 2px solid var(--mint); outline-offset: 1px; }
+#trail-dialog #trail-submit, #trail-dialog #trail-play {
+  font-weight: 650; background: var(--mint); border-color: #c4ffe0; color: #113831;
+}
+#trail-dialog #trail-play { padding-inline: 20px; }
+#trail-status { font-size: 13px; padding: 8px 1px; min-height: 36px; color: var(--sub); }
+#trail-status[data-warning="true"] { color: #ffcb8c; }
+#trail-list {
+  flex: 1 1 0; min-height: 142px; overflow-y: auto;
+  scrollbar-color: #496d86 #0a1d2c; scrollbar-width: thin;
+}
+.trail-entry {
+  display: flex; gap: 6px; align-items: center;
+  border-top: 1px solid var(--border); padding: 12px 0;
+}
+.trail-entry .num {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px;
+  font: 600 13px "Segoe UI", sans-serif; background: #1b4253; border-radius: 50%; color: #bfeaf3;
+}
+.trail-entry .text { flex: 1; min-width: 0; padding: 0 2px; }
+.trail-entry bdi { display: block; overflow-wrap: anywhere; font-weight: 600; }
+.trail-entry small { display: block; color: var(--sub); font-size: 12px; line-height: 1.65; }
+.trail-entry.active .num { background: #ffd88b; color: #342710; }
+.trail-entry.active bdi { color: #ffe4ac; }
+#trail-list button { padding: 6px 8px; font-size: 13px; }
+#trail-list button:focus-visible { outline-offset: -2px; }
+#trail-list .track { color: #bdfad8; border-color: #386958; background: #17423b; }
+#trail-list .active .track { color: #ffe6b9; border-color: #916a33; background: #533e1f; }
+#trail-list .more { background: transparent; border-color: transparent; color: #bad5ec; }
+#trail-list .more:hover { color: white; background: #20394e; }
+#trail-list .remove { color: #ffcbbe; }
+#trail-list .confirm { background: #7b3827; color: #ffe0d5; border-color: #bd805d; }
+#trail-empty {
+  text-align: center; display: grid; place-content: center; height: 100%; min-height: 138px;
+  padding: 12px; color: var(--sub); line-height: 1.9;
+  border: 1px dashed var(--border); border-radius: 8px; font-size: 13px;
+}
+#trail-empty strong { font-size: 16px; color: #d7ecfc; padding-bottom: 4px; }
+#trail-dialog footer { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 14px; }
+#trail-dialog footer p { font-size: 13px; color: var(--sub); }
+#trail-hud:not([hidden]) {
+  position: fixed; top: 14px; right: 14px; z-index: 20; display: flex;
+  pointer-events: none; align-items: center; gap: 10px; color: white;
+  padding: 9px 14px 9px 11px; max-width: min(48vw, 340px);
+  background: rgba(8, 24, 35, .83); border: 1px solid #ffffff54; border-radius: 8px;
+}
+#trail-hud div { min-width: 0; }
+#trail-arrow {
+  flex: none; width: 34px; height: 34px; text-align: center; background: #ffdf9b;
+  color: #352712; border-radius: 50%; font: 700 24px/34px "Segoe UI", sans-serif;
+}
+#trail-destination { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+#trail-distance { display: block; color: #d3ecfc; font-size: 12px; line-height: 1.5; }
+@media (max-height: 520px) {
+  #trail-dialog { padding: 12px 16px; }
+  #trail-heading { font-size: 18px; }
+  #trail-dialog header { padding-bottom: 8px; }
+  #trail-dialog footer { margin-top: 8px; padding-top: 8px; }
+  #trail-dialog figcaption { padding-bottom: 5px; line-height: 1.45; }
+  #trail-map { width: min(100%, 96vh - 176px); }
+  #trail-status { padding-block: 5px; min-height: 30px; }
+  .trail-entry { padding-block: 8px; }
+}
+@media (max-width: 740px) {
+  #trail-dialog { padding: 12px; }
+  #trail-content { grid-template-columns: 1fr; gap: 12px; }
+  #trail-dialog figure { flex-direction: row; }
+  #trail-map { width: 44%; max-width: 210px; margin: 0; min-width: 0; }
+  #trail-dialog figcaption { max-width: 56%; padding-bottom: 0; overflow-wrap: anywhere; }
+  #trail-list { flex-basis: min(34vh, 290px); }
+  #trail-list .trail-entry { flex-wrap: wrap; gap: 4px; }
+  .trail-entry .text { min-width: 35%; }
+  #trail-dialog button, #trail-list button { padding: 6px; font-size: 12px; }
+  #trail-hud:not([hidden]) { right: 6px; top: 6px; gap: 5px; padding: 5px; }
+  #world-actions button { padding-inline: 4px; }
+}

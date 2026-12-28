@@ -89,7 +89,7 @@
     return {
       distance, horizontal, dy,
       arrived: distance < 1,
-      direction: horizontal < 1 ? '' : compass[(Math.round(bearing * 4 / Math.PI) + 8) % 8],
+      direction: horizontal < 0.5 ? '' : compass[(Math.round(bearing * 4 / Math.PI) + 8) % 8],
       turn: Math.atan2(Math.sin(angle), Math.cos(angle)),
     };
   }
@@ -103,5 +103,39 @@
     return 3 * unit * base;
   }
 
-  global.VoxelTrail = { Book, LIMIT, NAME_LENGTH, validPosition, normalize, guide, mapScale };
+  // Keep the actual coordinate for the pin. Nearby numbers move onto a short
+  // leader line so places on different floors can still be selected separately.
+  function layout(player, points) {
+    const reach = mapScale(player, points);
+    const radius = 119;
+    const markers = [];
+    function available(x, y) {
+      const r = Math.hypot(x, y);
+      return r >= 23 && r <= radius + 3 &&
+        markers.every(m => Math.hypot(m.x - x, m.y - y) >= 23);
+    }
+    for (const point of points) {
+      const px = (point.pos[0] - player.pos.x) * radius / reach;
+      const py = (point.pos[2] - player.pos.z) * radius / reach;
+      let x = px, y = py;
+      if (!available(x, y)) {
+        // A fixed lattice always has free slots within this chart at LIMIT.
+        let nearest = Infinity;
+        for (let i = -5; i <= 5; i++) {
+          for (let j = -6; j <= 6; j++) {
+            const u = (i + (j % 2) * 0.5) * 23, v = j * 20;
+            const d = Math.hypot(u - px, v - py);
+            if (d < nearest && available(u, v)) {
+              x = u; y = v;
+              nearest = d;
+            }
+          }
+        }
+      }
+      markers.push({ px, py, x, y });
+    }
+    return { radius, reach, markers };
+  }
+
+  global.VoxelTrail = { Book, LIMIT, NAME_LENGTH, validPosition, normalize, guide, mapScale, layout };
 })(window);

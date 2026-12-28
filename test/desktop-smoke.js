@@ -46,6 +46,12 @@ async function run() {
   let current;
   try {
     current = await open(executable, root);
+    await current.page.locator('#trail-open').click();
+    await current.page.locator('#trail-name').fill('西坡小屋');
+    await current.page.locator('#trail-submit').click();
+    await current.page.locator('.trail-entry .track').click();
+    await current.page.locator('#trail-close').click();
+    const camp = await current.page.evaluate(() => VoxelEngine.player.pos.toArray());
     await current.page.evaluate(() => {
       VoxelEngine.player.pos.set(10.25, 106, 8.5);
       VoxelEngine.player.flying = true;
@@ -58,6 +64,10 @@ async function run() {
     const snapshot = await current.page.evaluate(() => VoxelSave.exportWorld());
     assert.deepEqual(snapshot.player.pos, [10.25, 106, 8.5]);
     assert.equal(snapshot.player.flying, true);
+    assert.deepEqual(snapshot.player.trail, { target: 0, points: [{ name: '西坡小屋', pos: camp }] });
+    await current.page.locator('#trail-open').click();
+    assert.equal(await current.page.locator('.trail-entry.active bdi').textContent(), '西坡小屋');
+    await current.page.locator('#trail-close').click();
     assert.equal(snapshot.chunks['0,0'].length, 250);
     for (const [x, y, z, id] of snapshot.chunks['0,0']) {
       assert.equal(y, 99);
@@ -67,7 +77,7 @@ async function run() {
       .filter(key => key.startsWith('voxelcraft:pending:')).length), 0);
     await closeWindow(current.app);
     current = null;
-    console.log('Native desktop saved and restored 250 edits and player state.');
+    console.log('Native desktop saved and restored 250 edits, a tracked landmark and player state.');
   } finally {
     if (current) await current.app.close().catch(() => {});
     await fs.rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 500 });

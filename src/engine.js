@@ -43,6 +43,7 @@
   const MOBS     = mod('VoxelMobs');
   const SOUND    = mod('VoxelSound');
   const SAVE     = mod('VoxelSave');
+  const book = new global.VoxelTrail.Book();
 
   /* ============================================================
    * 2. three.js 场景
@@ -704,10 +705,10 @@
     player.pitch = Math.max(-lim, Math.min(lim, player.pitch));
   });
 
-  document.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
 
   addEventListener('keydown', e => {
-    if (!locked) return;
+    if (!locked || !menu.canPlay()) return;
     if (movement.set(e.code, true)) {
       e.preventDefault();
       return;
@@ -715,6 +716,7 @@
     switch (e.code) {
       case 'KeyF': if (!e.repeat) player.flying = !player.flying; break;
       case 'KeyE': if (!e.repeat) menu.openPicker(); break;
+      case 'KeyM': if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) menu.openTrail(); break;
     }
     if (e.code.startsWith('Digit')) {
       const n = +e.code.slice(5);
@@ -1089,6 +1091,7 @@
     if (locked && now - saveTimer >= 10000) saveNow();
 
     // HUD
+    menu.updateTrail(locked);
     if (now - hudTimer > 200) {
       hudTimer = now;
       const p = player.pos;
@@ -1150,7 +1153,7 @@
     return SAVE.savePlayer({
       pos: [player.pos.x, player.pos.y, player.pos.z],
       yaw: player.yaw, pitch: player.pitch, flying: player.flying,
-      hotbar, selected: hotbarIndex, timeOfDay,
+      hotbar, selected: hotbarIndex, timeOfDay, trail: book.snapshot(),
     });
   }
 
@@ -1183,6 +1186,7 @@
     } else {
       placeAtSurface();
     }
+    book.load(state?.trail);
     hotbar = (state?.hotbar || STARTER).slice();
     timeOfDay = state?.timeOfDay ?? 0.28;
     buildHotbar();
@@ -1195,7 +1199,7 @@
 
   async function boot() {
     menu = global.VoxelMenu.mount({
-      save: SAVE, blocks: BLOCKS, icon: blockIconURL, resume, saveNow, restoreWorld,
+      save: SAVE, book, player, blocks: BLOCKS, icon: blockIconURL, resume, saveNow, restoreWorld,
       currentId: currentBlockId, select: selectHotbar, selected: () => hotbarIndex, assign: assignBlock,
     });
     await restoreWorld({ player: await SAVE.loadPlayer() });

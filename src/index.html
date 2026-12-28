@@ -135,7 +135,7 @@
   #overlay > * { flex-shrink: 0; }
   #overlay .sub { color: #b4dcfc; font-weight: 600; margin-bottom: 16px; }
   #overlay .go { margin-top: 10px; }
-  #settings { width: min(94vw, 430px); min-width: 0; margin-top: 16px; border-radius: 8px; }
+  #settings { width: min(100%, 430px); min-width: 0; margin-top: 16px; border-radius: 8px; }
   .srow input[type=range] { min-width: 0; }
   .world-controls { border-top: 1px solid #ffffff26; padding-top: 12px; margin-top: 14px; }
   .world-actions { display: flex; gap: 10px; }
@@ -176,7 +176,17 @@
     #settings { padding: 10px 14px; }
     .world-controls { margin-top: 8px; padding-top: 8px; }
   }
+  @media (max-width: 520px) {
+    #overlay h1 { font-size: clamp(20px, 7vw, 36px); letter-spacing: 4px; }
+    #overlay .keys { font-size: 12px; max-width: 100%; }
+    #settings { padding: 10px; }
+    #hotbar { gap: 1px; }
+    .slot { width: min(10vw, 44px); height: min(10vw, 44px); }
+    .slot .icon { width: min(7vw, 30px); height: min(7vw, 30px); }
+    #debug { font-size: 10px; }
+  }
 </style>
+<link rel="stylesheet" href="trail.css">
 </head>
 <body>
 
@@ -191,6 +201,40 @@
 </div>
 
 <div id="hotbar"></div>
+<div id="trail-hud" hidden>
+  <span id="trail-arrow" aria-hidden="true">↑</span>
+  <div><bdi id="trail-destination"></bdi><span id="trail-distance"></span></div>
+</div>
+
+<dialog id="trail-dialog" aria-labelledby="trail-heading">
+  <header>
+    <h2 id="trail-heading">地点簿</h2>
+    <span id="trail-count"></span>
+    <button type="button" id="trail-close">关闭 · Esc</button>
+  </header>
+  <div id="trail-content">
+    <figure>
+      <canvas id="trail-map" width="620" height="620" role="img" aria-label="以你为中心，北方朝上的地点分布图"></canvas>
+      <figcaption>
+        <span id="trail-current"></span>
+        <span id="trail-scale"></span>
+      </figcaption>
+    </figure>
+    <section aria-label="本世界的地点">
+      <form id="trail-form" autocomplete="off">
+        <input id="trail-name" aria-label="地点名称" placeholder="给这里起个名字" maxlength="48" spellcheck="false">
+        <button type="submit" id="trail-submit">标记这里</button>
+        <button type="button" id="trail-cancel" hidden>取消</button>
+      </form>
+      <p id="trail-status" role="status"></p>
+      <div id="trail-list" aria-label="已标记的地点"></div>
+    </section>
+  </div>
+  <footer>
+    <p>地点随世界保存。指针显示直线方向和高差。</p>
+    <button type="button" id="trail-play">继续游戏</button>
+  </footer>
+</dialog>
 
 <div id="inventory" role="dialog" aria-modal="true" aria-labelledby="inv-title">
   <div id="inv-panel">
@@ -212,7 +256,7 @@
     <kbd>左键</kbd> 挖掘 &nbsp;·&nbsp; <kbd>右键</kbd> 放置 &nbsp;·&nbsp; <kbd>中键</kbd> 取方块<br>
     <kbd>1</kbd>–<kbd>9</kbd> / 滚轮 选方块 &nbsp;·&nbsp; <kbd>E</kbd> 选方块
     &nbsp;·&nbsp; <kbd>F</kbd> 飞行 &nbsp;·&nbsp; <kbd>F11</kbd> 全屏<br>
-    <kbd>ESC</kbd> 释放鼠标 / 暂停
+    <kbd>M</kbd> 地点簿 &nbsp;·&nbsp; <kbd>ESC</kbd> 释放鼠标 / 暂停
   </div>
   <button type="button" class="go" id="go-text" disabled>正在读取世界</button>
   <div class="loading" id="loading-text"></div>
@@ -231,6 +275,7 @@
     </div>
     <div class="world-controls">
       <div class="world-actions" id="world-actions">
+        <button type="button" id="trail-open" aria-haspopup="dialog" disabled>地点簿</button>
         <button type="button" id="world-export" disabled>导出世界</button>
         <button type="button" id="world-import" disabled>导入世界</button>
       </div>
@@ -264,6 +309,7 @@
 <script src="voxel-save.js"></script>     <!-- VoxelSave      — 存档 -->
 
 <!-- 粘合层：建场景、装配上面所有模块、主循环、UI。必须最后加载。 -->
+<script src="voxel-trail-ui.js"></script>
 <script src="voxel-menu.js"></script>
 <script src="engine.js"></script>
 

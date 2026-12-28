@@ -64,3 +64,20 @@ test('renames preserve location and removing an earlier entry preserves the trac
   b.load();
   assert.equal(b.snapshot(), undefined);
 });
+
+test('the map keeps separate selectable labels for stacked and tightly clustered locations', () => {
+  for (let run = 0; run < 30; ++run) {
+    const points = Array.from({ length: LIMIT }, (_, i) => run === 0 ? point(0, 0, i) :
+      point(Math.sin(i * run) * 100, Math.cos(4 * i * run) * 100));
+    const { radius, markers } = window.VoxelTrail.layout(player, points);
+    assert.equal(markers.length, LIMIT);
+    for (const m of markers) {
+      const d = Math.hypot(m.x, m.y);
+      assert.ok(d >= 23 && d <= radius + 3);
+      if (!run) assert.equal(Math.hypot(m.px, m.py), 0);
+      for (const n of markers) {
+        if (m !== n) assert.ok(Math.hypot(m.x - n.x, m.y - n.y) >= 23);
+      }
+    }
+  }
+});
