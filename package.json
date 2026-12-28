@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win --x64",
-    "test": "node test/atlas-harness.js && node test/light-harness.js && node test/crafting-harness.js && node --test test/save.test.js test/close.test.js"
+    "test": "node test/atlas-harness.js && node test/light-harness.js && node test/crafting-harness.js && node --test test/save.test.js test/close.test.js test/player.test.js"
   },
   "author": "",
   "license": "MIT",

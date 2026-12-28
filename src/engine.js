@@ -583,10 +583,8 @@
   /* ============================================================
    * 7. 输入
    * ============================================================ */
-  const input = {
-    forward: 0, back: 0, left: 0, right: 0,
-    jump: false, sneak: false, sprint: false, up: false, down: false,
-  };
+  const movement = global.VoxelControls.create();
+  const input = movement.input;
   let locked = false;
   let mining = false;
   let placing = false;
@@ -666,12 +664,22 @@
     needsRender = true;
     overlay.classList.toggle('hide', locked || menu.picking());
     if (!locked) {
-      for (const key of Object.keys(input)) input[key] = false;
-      mining = false;
-      placing = false;
+      releaseInput();
       menu.paused();
       if (worldReady && !menu.busy()) saveNow();
     }
+  });
+
+  function releaseInput() {
+    movement.clear();
+    mining = false;
+    placing = false;
+    breakProgress?.reset();
+    crackEl.style.display = 'none';
+  }
+  addEventListener('blur', () => {
+    releaseInput();
+    if (locked) document.exitPointerLock();
   });
 
   function persistOnLeave() {
@@ -698,13 +706,11 @@
 
   addEventListener('keydown', e => {
     if (!locked) return;
+    if (movement.set(e.code, true)) {
+      e.preventDefault();
+      return;
+    }
     switch (e.code) {
-      case 'KeyW': case 'ArrowUp': input.forward = 1; break;
-      case 'KeyS': case 'ArrowDown': input.back = 1; break;
-      case 'KeyA': case 'ArrowLeft': input.left = 1; break;
-      case 'KeyD': case 'ArrowRight': input.right = 1; break;
-      case 'Space': input.jump = true; e.preventDefault(); break;
-      case 'ShiftLeft': case 'ShiftRight': input.sprint = true; input.sneak = true; break;
       case 'KeyF': if (!e.repeat) player.flying = !player.flying; break;
       case 'KeyE': if (!e.repeat) menu.openPicker(); break;
     }
@@ -714,19 +720,10 @@
     }
   });
 
-  addEventListener('keyup', e => {
-    switch (e.code) {
-      case 'KeyW': case 'ArrowUp': input.forward = 0; break;
-      case 'KeyS': case 'ArrowDown': input.back = 0; break;
-      case 'KeyA': case 'ArrowLeft': input.left = 0; break;
-      case 'KeyD': case 'ArrowRight': input.right = 0; break;
-      case 'Space': input.jump = false; break;
-      case 'ShiftLeft': case 'ShiftRight': input.sprint = false; input.sneak = false; break;
-    }
-  });
+  addEventListener('keyup', e => movement.set(e.code, false));
 
   addEventListener('wheel', e => {
-    if (locked) selectHotbar(hotbarIndex + (e.deltaY > 0 ? 1 : -1));
+    if (locked && e.deltaY !== 0) selectHotbar(hotbarIndex + (e.deltaY > 0 ? 1 : -1));
   }, { passive: true });
 
   canvas.addEventListener('mousedown', e => {

@@ -5,6 +5,8 @@
 
   const BLK = global.VoxelBlocks || { isSolid: (id) => id !== 0 && id !== 15, ID: { WATER: 15 } };
   const WATER = BLK.ID.WATER;
+  const EPS = 1e-8;
+  const MAX_STEP = 1 / 120;
 
   class Player {
     constructor() {
@@ -34,6 +36,15 @@
     }
 
     update(dt, input, world) {
+      if (!Number.isFinite(dt) || dt <= 0) return;
+      // 按秒积分，小步检测碰撞。高刷新率时不积攒位移，低帧率时不跨过薄层水面。
+      const elapsed = Math.min(dt, 0.1);
+      const steps = Math.ceil(elapsed / MAX_STEP);
+      this._steppedThisFrame = false;
+      for (let i = 0; i < steps; i++) this.advance(elapsed / steps, input, world);
+    }
+
+    advance(dt, input, world) {
       const GRAVITY = 32;
       const JUMP_VEL = 8.6;
       const WALK = 4.3;
@@ -57,32 +68,33 @@
       const fwd = (input.forward || 0) - (input.back || 0);
       const side = (input.right || 0) - (input.left || 0);
 
-      let speed;
+      const jump = Boolean(input.jump);
+      this.sneaking = Boolean(input.sneak && !this.flying && !this.inWater);
+      let speed, vertical;
       if (this.flying) {
         speed = input.sprint ? 21 : FLY_H;
-        this.vel.y = 0;
-        if (input.jump) this.vel.y = FLY_V;
-        if (input.sneak) this.vel.y = -FLY_V;
+        this.vel.y = (Number(jump) - Number(Boolean(input.sneak))) * FLY_V;
+        vertical = this.vel.y * dt;
+        this.onGround = false;
+      } else if (this.inWater) {
+        speed = (input.sprint ? SPRINT : WALK) * 0.5;
+        // dv/dt = 6 (target - v)，位移使用同一条曲线的积分。
+        // 每帧固定乘阻力会让高刷屏上的上浮速度趋近零。
+        const target = jump ? 2.6 : (input.sneak ? -4.5 : -2);
+        const velocity = Math.max(-8, Math.min(8, this.vel.y));
+        const response = -Math.expm1(-6 * dt);
+        vertical = target * dt + (velocity - target) * response / 6;
+        this.vel.y = velocity + (target - velocity) * response;
       } else {
-        speed = input.sneak ? SNEAK : (input.sprint ? SPRINT : WALK);
-        if (this.inWater) speed *= 0.5;
-
-        // 重力
-        this.vel.y -= GRAVITY * dt;
-        if (this.vel.y < TERMINAL) this.vel.y = TERMINAL;
-
-        // 跳跃 / 浮力
-        if (input.jump) {
-          if (this.onGround) this.vel.y = JUMP_VEL;
-          // 浮力必须严格大于重力，否则按住空格仍然只会一直下沉。
-          // 之前是 0.4×重力，净效果 -0.6×重力，游泳上浮不可能。
-          else if (this.inWater) this.vel.y += GRAVITY * dt * 1.25;
-        }
-
-        // 水阻
-        if (this.inWater) {
-          this.vel.y *= 0.85;
-        }
+        speed = this.sneaking ? SNEAK : (input.sprint ? SPRINT : WALK);
+        if (this.fallApex === null || this.onGround) this.fallApex = this.pos.y;
+        if (jump && this.onGround) this.vel.y = JUMP_VEL;
+        const velocity = this.vel.y;
+        const falling = Math.max(0, Math.min(dt, (velocity - TERMINAL) / GRAVITY));
+        vertical = velocity * falling - 0.5 * GRAVITY * falling * falling + TERMINAL * (dt - falling);
+        this.vel.y = Math.max(TERMINAL, velocity - GRAVITY * dt);
+        if (velocity > 0 && this.vel.y <= 0)
+          this.fallApex = Math.max(this.fallApex, this.pos.y + velocity * velocity / (2 * GRAVITY));
       }
 
       // 运动方向
@@ -100,10 +112,7 @@
       this.vel.x = mx;
       this.vel.z = mz;
 
-      // 分轴碰撞。每帧重置台阶标记：x 和 z 走同一条 moveAxis，
-      // 不限制的话一次移动能借两轴上 2 格。
-      this._steppedThisFrame = false;
-      this.moveAxis('y', this.vel.y * dt, world);
+      this.moveAxis('y', vertical, world);
       this.moveAxis('x', this.vel.x * dt, world);
       this.moveAxis('z', this.vel.z * dt, world);
 
@@ -112,15 +121,8 @@
         if (this.fallApex === null) this.fallApex = this.pos.y;
         if (this.vel.y > 0) this.fallApex = Math.max(this.fallApex, this.pos.y);
         if (this.onGround) {
-          // 站定 = 这一段落到底，先结算伤害，再把顶点无条件同步到脚下。
-          // 原来只在"确实要扣血"的分支里同步，于是顶点会一直停在历史最高点：
-          // 出生时构造函数把它设成 70，而实际出生高度是地表（约 60），
-          // 玩家一落地就被判定"从 70 格摔下来"，凭空掉 7 点血；
-          // 从高处落地后走平地也会持续掉血。这是必须无条件重置的原因。
-          if (this.fallApex - this.pos.y > 3) {
-            const damage = Math.floor(this.fallApex - this.pos.y - 3);
-            this.health -= damage;
-          }
+          const damage = Math.max(0, Math.floor(this.fallApex - this.pos.y - 3 + EPS));
+          this.health = Math.max(0, this.health - damage);
           this.fallApex = this.pos.y;
         }
       } else {
@@ -130,21 +132,19 @@
       // 掉出世界
       if (this.pos.y < -10) {
         this.pos.y = 100;
+        this.fallApex = this.pos.y;
         this.vel.y = 0;
       }
     }
 
     moveAxis(axis, amount, world) {
-      // 早退必须在清 onGround 之前：站着不动时每帧重力位移是 32*dt*dt，
-      // 在 >179Hz 的显示器上会小于 0.001 而直接从这一行返回，
-      // 若先清了 onGround 就再也置不回来 —— 高刷屏上完全无法起跳。
-      if (Math.abs(amount) < 0.001) return;
+      if (Math.abs(amount) < EPS) return;
       if (axis === 'y') this.onGround = false;
 
       const step = amount > 0 ? 0.05 : -0.05;
       let remaining = amount;
 
-      while (Math.abs(remaining) > 0.001) {
+      while (Math.abs(remaining) > EPS) {
         const move = Math.abs(remaining) < Math.abs(step) ? remaining : step;
         this.pos[axis] += move;
 
@@ -175,27 +175,43 @@
             this.pos.y = oldY;
           }
 
-          if (axis === 'y') {
-            // 向下被挡住 = 站在地面上。
-            // 这里绝不能在函数末尾再说 "remaining !== 0 就清掉 onGround"：
-            // 碰撞分支是 break 出去的，remaining 必然非零，那样等于永远站不住，
-            // 跳跃和坠落伤害都会失效。
-            if (this.vel.y <= 0) this.onGround = true;
-            this.vel.y = 0;
-          }
+          // 贴合实际接触面，避免停在离地面 0.05 格的空中。
+          const extent = axis === 'y' ? (move < 0 ? 0 : this.HEIGHT) : this.WIDTH;
+          const face = move < 0
+            ? Math.floor(this.pos[axis] - extent + EPS) + extent
+            : Math.ceil(this.pos[axis] + extent - EPS) - extent;
+          if (Math.abs(face - this.pos[axis]) <= Math.abs(move) + EPS) this.pos[axis] = face;
+          if (axis === 'y') this.onGround = move < 0;
+          this.vel[axis] = 0;
+          break;
+        }
+        if (axis !== 'y' && this.sneaking && this.onGround && !this.supported(world)) {
+          this.pos[axis] -= move;
+          this.vel[axis] = 0;
           break;
         }
         remaining -= move;
       }
     }
 
+    supported(world) {
+      const y = Math.floor(this.pos.y - 1e-5);
+      const radius = this.WIDTH - EPS;
+      for (const x of [this.pos.x - radius, this.pos.x + radius]) {
+        for (const z of [this.pos.z - radius, this.pos.z + radius]) {
+          if (BLK.isSolid(world.getBlock(Math.floor(x), y, Math.floor(z)))) return true;
+        }
+      }
+      return false;
+    }
+
     collides(world) {
       const W = this.WIDTH, H = this.HEIGHT;
       const x = this.pos.x, y = this.pos.y, z = this.pos.z;
 
-      const x0 = Math.floor(x - W), x1 = Math.floor(x + W);
-      const y0 = Math.floor(y), y1 = Math.floor(y + H - 0.01);
-      const z0 = Math.floor(z - W), z1 = Math.floor(z + W);
+      const x0 = Math.floor(x - W + EPS), x1 = Math.floor(x + W - EPS);
+      const y0 = Math.floor(y + EPS), y1 = Math.floor(y + H - EPS);
+      const z0 = Math.floor(z - W + EPS), z1 = Math.floor(z + W - EPS);
 
       for (let bx = x0; bx <= x1; bx++) {
         for (let by = y0; by <= y1; by++) {
