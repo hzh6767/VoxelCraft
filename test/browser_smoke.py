@@ -17,14 +17,17 @@ def serve_game():
         def log_message(self, *args):
             pass
 
-    root = Path(__file__).resolve().parents[1] / "src"
+    entry = Path(os.environ.get(
+        "VOXEL_PAGE", Path(__file__).resolve().parents[1] / "src" / "index.html"
+    )).resolve()
+    root = entry.parent
     with ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(Handler, directory=str(root))
     ) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}/index.html"
+            yield f"http://127.0.0.1:{server.server_port}/{entry.name}"
         finally:
             server.shutdown()
             worker.join()
