@@ -363,6 +363,7 @@
 
       // 磁盘读取可能晚于玩家修改，或晚于切换世界。只合并仍属于这个区块的旧记录。
       if (typeof SAVE.loadEdits === 'function') {
+        c.reading = true;
         c.ready = SAVE.loadEdits(cx, cz).then(edits => {
           if (!edits.length || this.chunks.get(k) !== c) return;
           let stored = this.overrides.get(k);
@@ -383,7 +384,8 @@
             LIGHT.computeChunkLight?.(c, this);
             this.markDirty(cx, cz);
           }
-        }).catch(() => console.warn('[engine] 区块存档读取失败', k));
+        }).catch(() => console.warn('[engine] 区块存档读取失败', k))
+          .finally(() => { c.reading = false; });
       }
       // 光照
       if (typeof LIGHT.computeChunkLight === 'function') {
@@ -1101,13 +1103,7 @@
     // 生物
     if (locked && mobManager && typeof mobManager.update === 'function') {
       try {
-        mobManager.update(dt, world, player);
-        if (typeof mobManager.spawn === 'function' && frame % 120 === 0) {
-          mobManager.spawn(player.pos, world);
-        }
-        if (typeof mobManager.despawn === 'function' && frame % 180 === 0) {
-          mobManager.despawn(player.pos, world);
-        }
+        mobManager.update(dt, world, player, timeOfDay);
       } catch (e) { /* 生物更新失败不该拖垮整个游戏 */ }
     }
     syncMobs();
@@ -1201,7 +1197,7 @@
     for (const c of world.chunks.values()) disposeChunk(c);
     world.chunks.clear();
     world.overrides.clear();
-    if (mobManager?.mobs) { mobManager.mobs.length = 0; syncMobs(); }
+    if (mobManager) { mobManager.reset(); syncMobs(); }
     lastTargetKey = '';
     breakProgress?.reset();
     frame = 0;
