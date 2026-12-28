@@ -93,16 +93,16 @@
    * 高度
    * ============================================================ */
   function heightAt(x, z) {
-    const biome = biomeAt(x, z);
-    const cont = fbm2(x * 0.006, z * 0.006, 8333, 4);
-    const detail = fbm2(x * 0.021, z * 0.021, 8444, 3);
-    const ridge = 1 - Math.abs(fbm2(x * 0.011, z * 0.011, 8555, 3) * 2 - 1);
+    return terrainHeight(x, z, biomeAt(x, z));
+  }
 
+  function terrainHeight(x, z, biome) {
+    const detail = fbm2(x * 0.021, z * 0.021, 8444, 3);
     let base;
     switch (biome) {
       case BIOME.OCEAN:
         // 海床：低一点，让水面之下有起伏
-        base = 40 + cont * 26 + detail * 4;
+        base = 40 + fbm2(x * 0.006, z * 0.006, 8333, 4) * 26 + detail * 4;
         break;
       case BIOME.DESERT:
         base = 58 + detail * 5;
@@ -113,9 +113,11 @@
       case BIOME.FOREST:
         base = 62 + detail * 7;
         break;
-      case BIOME.HILLS:
+      case BIOME.HILLS: {
+        const ridge = 1 - Math.abs(fbm2(x * 0.011, z * 0.011, 8555, 3) * 2 - 1);
         base = 66 + ridge * 34 + detail * 6;
         break;
+      }
       default: // PLAINS
         base = 60 + detail * 5;
         break;
@@ -141,14 +143,43 @@
     { id: B.EMERALD_ORE,  maxY: 30, minY: 2,  thresh: 0.925, seed: 9707 },
   ];
 
-  function oreAt(x, y, z, biome) {
+  // Reuse the lattice corners of a vertical noise scan. Both Y steps are
+  // smaller than one lattice cell. Interpolate in the same X, Y, Z order as
+  // noise3 so the terrain under saves from earlier versions stays identical.
+  function noiseColumn(values, x, z, dy, top, seed) {
+    const xi = Math.floor(x), zi = Math.floor(z);
+    const u = smooth(x - xi), w = smooth(z - zi);
+    let lower0, lower1, last = -1;
+    let a = hash3(xi, 0, zi, seed);
+    let b = hash3(xi, 0, zi + 1, seed);
+    let upper0 = a + (hash3(xi + 1, 0, zi, seed) - a) * u;
+    let upper1 = b + (hash3(xi + 1, 0, zi + 1, seed) - b) * u;
+    for (let y = 0; y <= top; y++) {
+      const scaled = y * dy;
+      const cell = Math.floor(scaled);
+      if (cell !== last) {
+        last = cell;
+        lower0 = upper0;
+        lower1 = upper1;
+        a = hash3(xi, cell + 1, zi, seed);
+        b = hash3(xi, cell + 1, zi + 1, seed);
+        upper0 = a + (hash3(xi + 1, cell + 1, zi, seed) - a) * u;
+        upper1 = b + (hash3(xi + 1, cell + 1, zi + 1, seed) - b) * u;
+      }
+      const v = smooth(scaled - cell);
+      const low = lower0 + (upper0 - lower0) * v;
+      const high = lower1 + (upper1 - lower1) * v;
+      values[y] = low + (high - low) * w;
+    }
+  }
+
+  function oreAt(x, y, z, biome, ores) {
     for (let i = 0; i < ORES.length; i++) {
       const o = ORES[i];
       if (y > o.maxY || y < o.minY) continue;
       // emerald 只在高地群系，稀有度再压一档
       if (o.id === B.EMERALD_ORE && biome !== BIOME.HILLS && hash3(x, y, z, 9799) > 0.25) continue;
-      const n = noise3(x * 0.14, y * 0.14, z * 0.14, o.seed);
-      if (n > o.thresh) return o.id;
+      if (ores[i][y] > o.thresh) return o.id;
     }
     return 0;
   }
@@ -158,13 +189,9 @@
    * ============================================================ */
   // 两根 3D 噪声的脊线相交处才开洞（worm 式），比单纯阈值更像隧道，
   // 而且可以限制在 surface-2 以下，不会把地表打成筛子。
-  function isCave(x, y, z, surfaceY) {
-    if (y < 3 || y > surfaceY - 2) return false;
-    const n1 = noise3(x * 0.045, y * 0.09, z * 0.045, 9801);
-    const n2 = noise3(x * 0.045, y * 0.09, z * 0.045, 9802);
-    const t = 0.055;
-    // 两根脊线都接近 0.5 时相交
-    return Math.abs(n1 - 0.5) < t && Math.abs(n2 - 0.5) < t;
+  function isCave(y, surfaceY, first, second) {
+    return y >= 3 && y <= surfaceY - 2 &&
+      Math.abs(first[y] - 0.5) < 0.055 && Math.abs(second[y] - 0.5) < 0.055;
   }
 
   /* ============================================================
@@ -251,7 +278,7 @@
       for (let lx = 0; lx < CHUNK_X; lx++) {
         const x = ox + lx, z = oz + lz;
         const biome = biomeAt(x, z);
-        let h = heightAt(x, z);
+        const h = terrainHeight(x, z, biome);
         const ci = lz * CHUNK_X + lx;
         colH[ci] = h;
         colB[ci] = biome;
@@ -272,6 +299,8 @@
     }
 
     // 填充地层 + 洞穴 + 矿脉
+    const cavesA = new Float64Array(CHUNK_Y), cavesB = new Float64Array(CHUNK_Y);
+    const ores = ORES.map(o => new Float64Array(o.maxY + 1));
     for (let lz = 0; lz < CHUNK_Z; lz++) {
       for (let lx = 0; lx < CHUNK_X; lx++) {
         const ci = lz * CHUNK_X + lx;
@@ -281,6 +310,12 @@
         const x = ox + lx, z = oz + lz;
 
         const dirtDepth = (biome === BIOME.DESERT) ? 4 : 3;
+        noiseColumn(cavesA, x * 0.045, z * 0.045, 0.09, h - 2, 9801);
+        noiseColumn(cavesB, x * 0.045, z * 0.045, 0.09, h - 2, 9802);
+        for (let k = 0; k < ORES.length; k++) {
+          const o = ORES[k];
+          noiseColumn(ores[k], x * 0.14, z * 0.14, 0.14, Math.min(h - dirtDepth, o.maxY), o.seed);
+        }
 
         for (let y = 0; y <= h; y++) {
           const i = (y * CHUNK_Z + lz) * CHUNK_X + lx;
@@ -292,7 +327,7 @@
           }
 
           // 洞穴挖空
-          if (isCave(x, y, z, h)) {
+          if (isCave(y, h, cavesA, cavesB)) {
             blocks[i] = B.AIR;
             continue;
           }
@@ -308,12 +343,9 @@
 
           // 石头层内替换成矿脉
           if (id === B.STONE && y < h - 1) {
-            const ore = oreAt(x, y, z, biome);
+            const ore = oreAt(x, y, z, biome, ores);
             if (ore) id = ore;
           }
-
-          // 水下表层换成沙/砾石更自然（已在 colTop 处理表层，这里处理水下泥土）
-          if (y > SEA_LEVEL && h <= SEA_LEVEL && id === B.DIRT) id = B.SAND;
 
           blocks[i] = id;
         }
